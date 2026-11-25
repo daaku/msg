@@ -127,18 +127,26 @@ func (a *app) pushSubscribe(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return serr.Wrap(err)
 	}
-	_, err = a.db.PushSubscriptions.Upsert(r.Context(), &PushSubscription{
-		UserID:       user.ID,
-		Endpoint:     s.Endpoint,
-		Subscription: stored,
-		Label:        deviceLabel(r),
-	}, ant.OnConflict(&PushSubscriptions.Endpoint).DoUpdate(ant.F(&PushSubscriptions.UserID),
-		ant.F(&PushSubscriptions.Subscription), ant.F(&PushSubscriptions.Label)))
+	_, err = a.db.PushSubscriptions.Upsert(
+		r.Context(),
+		&PushSubscription{
+			UserID:       user.ID,
+			Endpoint:     s.Endpoint,
+			Subscription: stored,
+			Label:        deviceLabel(r),
+		},
+		ant.OnConflict(&PushSubscriptions.Endpoint).
+			DoUpdate(
+				ant.F(&PushSubscriptions.UserID),
+				ant.F(&PushSubscriptions.Subscription),
+				ant.F(&PushSubscriptions.Label)))
 	if err != nil {
 		return serr.Wrap(err)
 	}
-	return a.flash(w, r, pSettings, Flash{Kind: flashSuccess,
-		Content: "Notifications are on for this device."})
+	return a.flash(w, r, pSettings, Flash{
+		Kind:    flashSuccess,
+		Content: "Notifications are on for this device.",
+	})
 }
 
 func (a *app) pushUnsubscribe(w http.ResponseWriter, r *http.Request) error {
@@ -147,16 +155,21 @@ func (a *app) pushUnsubscribe(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	n, err := a.db.PushSubscriptions.Where(ant.Eq(&PushSubscriptions.ID, id),
-		ant.Eq(&PushSubscriptions.UserID, user.ID)).Delete(r.Context())
+	n, err := a.db.PushSubscriptions.
+		Where(
+			ant.Eq(&PushSubscriptions.ID, id),
+			ant.Eq(&PushSubscriptions.UserID, user.ID)).
+		Delete(r.Context())
 	if err != nil {
 		return serr.Wrap(err)
 	}
 	if n == 0 {
 		return errNotFound
 	}
-	return a.flash(w, r, pSettings+"#notifications", Flash{Kind: flashSuccess,
-		Content: "Device removed."})
+	return a.flash(w, r, pSettings+"#notifications", Flash{
+		Kind:    flashSuccess,
+		Content: "Device removed.",
+	})
 }
 
 // pushOpened counts a notification the user clicked. The service worker
@@ -185,7 +198,7 @@ func (a *app) settingsNotifications(r *http.Request, u *User) (g.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	var list g.Node = h.P(h.Class("muted"), g.Text("No devices get notifications."))
+	list := h.P(h.Class("muted"), g.Text("No devices get notifications."))
 	if len(subs) > 0 {
 		list = h.Ul(h.ID("push-subs"), h.Class("list"), g.Map(subs, func(s *PushSubscription) g.Node {
 			return h.Li(h.ID(fmt.Sprintf("push-sub-%d", s.ID)), h.Class("row"),
@@ -231,7 +244,10 @@ type pushPayloadData struct {
 // withPushData loads what a notification shows about a message: its
 // chat, its author and its file.
 func withPushData(q *ant.Query[Message]) *ant.Query[Message] {
-	return q.IncludeOne(&Messages.Chat).IncludeOne(&Messages.User).IncludeOne(&Messages.File)
+	return q.
+		IncludeOne(&Messages.Chat).
+		IncludeOne(&Messages.User).
+		IncludeOne(&Messages.File)
 }
 
 // pushSnippet describes a message loaded withPushData in a notification:
@@ -248,7 +264,9 @@ func pushSnippet(msg *Message) string {
 
 // messagePayload is the notification for a new message.
 func (a *app) messagePayload(ctx context.Context, id int64) ([]byte, error) {
-	msg, err := a.db.Messages.Scope(withPushData).Find(ctx, id)
+	msg, err := a.db.Messages.
+		Scope(withPushData).
+		Find(ctx, id)
 	if err != nil {
 		return nil, serr.Wrap(err)
 	}
@@ -320,8 +338,10 @@ func (a *app) pushTo(userID int64, payload []byte) {
 
 // pushSubsOf returns the push subscriptions of the given users.
 func (a *app) pushSubsOf(ctx context.Context, userIDs ...int64) ([]*PushSubscription, error) {
-	subs, err := a.db.PushSubscriptions.Where(ant.In(&PushSubscriptions.UserID, userIDs...)).
-		OrderBy(&PushSubscriptions.ID).All(ctx)
+	subs, err := a.db.PushSubscriptions.
+		Where(ant.In(&PushSubscriptions.UserID, userIDs...)).
+		OrderBy(&PushSubscriptions.ID).
+		All(ctx)
 	return subs, serr.Wrap(err)
 }
 
@@ -442,7 +462,9 @@ type snoozeView struct {
 func (a *app) snoozesFor(ctx context.Context, userID int64, rows []*Message, loc *time.Location) (snoozeView, error) {
 	sv := snoozeView{due: map[int64]string{}}
 	var err error
-	sv.hasPush, err = a.db.PushSubscriptions.Where(ant.Eq(&PushSubscriptions.UserID, userID)).Exists(ctx)
+	sv.hasPush, err = a.db.PushSubscriptions.
+		Where(ant.Eq(&PushSubscriptions.UserID, userID)).
+		Exists(ctx)
 	if err != nil {
 		return sv, serr.Wrap(err)
 	}
@@ -450,7 +472,10 @@ func (a *app) snoozesFor(ctx context.Context, userID int64, rows []*Message, loc
 	for i, m := range rows {
 		ids[i] = m.ID
 	}
-	snoozes, err := a.db.Snoozes.Where(ant.Eq(&Snoozes.UserID, userID), ant.In(&Snoozes.MessageID, ids...)).
+	snoozes, err := a.db.Snoozes.
+		Where(
+			ant.Eq(&Snoozes.UserID, userID),
+			ant.In(&Snoozes.MessageID, ids...)).
 		All(ctx)
 	if err != nil {
 		return sv, serr.Wrap(err)
@@ -518,12 +543,18 @@ func (a *app) messageSnooze(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return httpErr(http.StatusBadRequest, "Unknown reminder time.")
 	}
-	_, err = a.db.Snoozes.Upsert(r.Context(), &Snooze{
-		MessageID: m.ID,
-		UserID:    v.User.ID,
-		DueAt:     unixTime(due),
-	}, ant.OnConflict(&Snoozes.MessageID).And(ant.F(&Snoozes.UserID)).
-		DoUpdate(ant.F(&Snoozes.DueAt), ant.F(&Snoozes.CreatedAt)))
+	_, err = a.db.Snoozes.Upsert(
+		r.Context(),
+		&Snooze{
+			MessageID: m.ID,
+			UserID:    v.User.ID,
+			DueAt:     unixTime(due),
+		},
+		ant.OnConflict(&Snoozes.MessageID).
+			And(ant.F(&Snoozes.UserID)).
+			DoUpdate(
+				ant.F(&Snoozes.DueAt),
+				ant.F(&Snoozes.CreatedAt)))
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -537,7 +568,10 @@ func (a *app) messageUnsnooze(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.db.Snoozes.Where(ant.Eq(&Snoozes.MessageID, m.ID), ant.Eq(&Snoozes.UserID, v.User.ID)).
+	_, err = a.db.Snoozes.
+		Where(
+			ant.Eq(&Snoozes.MessageID, m.ID),
+			ant.Eq(&Snoozes.UserID, v.User.ID)).
 		Delete(r.Context())
 	if err != nil {
 		return serr.Wrap(err)
@@ -582,9 +616,13 @@ func (a *app) snoozeRound(ctx context.Context) {
 
 // snoozesDue returns up to 100 snoozes due at now, oldest first.
 func (a *app) snoozesDue(ctx context.Context, now time.Time) ([]*Snooze, error) {
-	due, err := a.db.Snoozes.Where(ant.Lte(&Snoozes.DueAt, unixTime(now))).
-		OrderBy(&Snoozes.DueAt).ThenBy(&Snoozes.MessageID).ThenBy(&Snoozes.UserID).
-		Limit(100).All(ctx)
+	due, err := a.db.Snoozes.
+		Where(ant.Lte(&Snoozes.DueAt, unixTime(now))).
+		OrderBy(&Snoozes.DueAt).
+		ThenBy(&Snoozes.MessageID).
+		ThenBy(&Snoozes.UserID).
+		Limit(100).
+		All(ctx)
 	return due, serr.Wrap(err)
 }
 
@@ -592,8 +630,12 @@ func (a *app) snoozesDue(ctx context.Context, now time.Time) ([]*Snooze, error) 
 // time, makes a reminder fire at most once and leaves alone one that was
 // just moved to a later time.
 func (a *app) fireSnooze(ctx context.Context, s Snooze) error {
-	n, err := a.db.Snoozes.Where(ant.Eq(&Snoozes.MessageID, s.MessageID), ant.Eq(&Snoozes.UserID, s.UserID),
-		ant.Eq(&Snoozes.DueAt, s.DueAt)).Delete(ctx)
+	n, err := a.db.Snoozes.
+		Where(
+			ant.Eq(&Snoozes.MessageID, s.MessageID),
+			ant.Eq(&Snoozes.UserID, s.UserID),
+			ant.Eq(&Snoozes.DueAt, s.DueAt)).
+		Delete(ctx)
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -604,9 +646,14 @@ func (a *app) fireSnooze(ctx context.Context, s Snooze) error {
 	// a member of its chat. ant v0.5.1 renders a relation filter nested in
 	// another one with clashing aliases, so this is an explicit subquery
 	// rather than HasOne(&Messages.Chat, Has(&Chats.Members, ...)).
-	msg, err := a.db.Messages.Scope(withPushData).Where(ant.Eq(&Messages.ID, s.MessageID),
-		ant.Exists(a.db.Members.Where(ant.EqCol(&Members.ChatID, &Messages.ChatID),
-			ant.Eq(&Members.UserID, s.UserID)))).
+	msg, err := a.db.Messages.
+		Scope(withPushData).
+		Where(
+			ant.Eq(&Messages.ID, s.MessageID),
+			ant.Exists(
+				a.db.Members.Where(
+					ant.EqCol(&Members.ChatID, &Messages.ChatID),
+					ant.Eq(&Members.UserID, s.UserID)))).
 		Single(ctx)
 	if errors.Is(err, ant.ErrNotFound) {
 		return nil
@@ -651,7 +698,9 @@ func (a *app) jumpToMessage(w http.ResponseWriter, r *http.Request, v chatView, 
 			return err
 		}
 		if found {
-			n, err := a.db.Messages.Scope(inChat(v.Chat.ID)).Where(ant.Gte(&Messages.ID, id)).
+			n, err := a.db.Messages.
+				Scope(inChat(v.Chat.ID)).
+				Where(ant.Gte(&Messages.ID, id)).
 				Count(ctx)
 			if err != nil {
 				return serr.Wrap(err)

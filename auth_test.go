@@ -87,11 +87,15 @@ func TestBootstrap(t *testing.T) {
 	ensure.DeepEqual(t, ta.get(invitePath(first[0].Token)).Code, http.StatusNotFound)
 
 	// the link creates the admin
-	inv, err := ta.app.db.Invites.Where(ant.Eq(&Invites.Token, second[0].Token)).Single(ctx)
+	inv, err := ta.app.db.Invites.
+		Where(ant.Eq(&Invites.Token, second[0].Token)).
+		Single(ctx)
 	ensure.Nil(t, err)
 	w, _, _ := ta.acceptInvite(inv)
 	ensure.DeepEqual(t, w.Code, http.StatusSeeOther)
-	admin, err := ta.app.db.Users.Where(ant.Eq(&Users.Username, "admin")).Single(ctx)
+	admin, err := ta.app.db.Users.
+		Where(ant.Eq(&Users.Username, "admin")).
+		Single(ctx)
 	ensure.Nil(t, err)
 	ensure.True(t, admin.PermAdmin)
 	ensure.True(t, admin.InvitedBy == nil)
@@ -129,7 +133,9 @@ func TestInviteAccept(t *testing.T) {
 	ensure.DeepEqual(t, w.Code, http.StatusSeeOther, w.Body.String())
 	ensure.DeepEqual(t, w.Header().Get("Location"), pHome)
 
-	bob, err := ta.app.db.Users.Where(ant.Eq(&Users.Username, "bob")).Single(ctx)
+	bob, err := ta.app.db.Users.
+		Where(ant.Eq(&Users.Username, "bob")).
+		Single(ctx)
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, bob.Handle, inv.Handle)
 	ensure.False(t, bob.PermAdmin)
@@ -143,7 +149,9 @@ func TestInviteAccept(t *testing.T) {
 	ensure.DeepEqual(t, len(creds), 1)
 	ensure.DeepEqual(t, creds[0].CredentialID, cred.ID)
 
-	_, err = ta.app.db.Invites.Where(ant.Eq(&Invites.Token, inv.Token)).Single(ctx)
+	_, err = ta.app.db.Invites.
+		Where(ant.Eq(&Invites.Token, inv.Token)).
+		Single(ctx)
 	ensure.True(t, err != nil, "invite must be deleted")
 
 	// the returned cookie authenticates
@@ -317,7 +325,9 @@ func TestSignIn(t *testing.T) {
 	ensure.DeepEqual(t, w.Header().Get("Location"), pHome)
 	ensure.DeepEqual(t, ta.get(pHome, withCookies(w)).Code, http.StatusOK)
 
-	row, err := ta.app.db.Credentials.Where(ant.Col(&Credentials.CredentialID).Eq(bob.cred.ID)).Single(ctx)
+	row, err := ta.app.db.Credentials.
+		Where(ant.Col(&Credentials.CredentialID).Eq(bob.cred.ID)).
+		Single(ctx)
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, row.LastUsedAt.Unix(), testNow.Add(time.Minute).Unix())
 
@@ -517,7 +527,9 @@ func pendingLinks(t *testing.T, ta *testApp, userID int64) []*Invite {
 
 func credCount(t *testing.T, ta *testApp, userID int64) int64 {
 	t.Helper()
-	n, err := ta.app.db.Credentials.Where(ant.Eq(&Credentials.UserID, userID)).Count(t.Context())
+	n, err := ta.app.db.Credentials.
+		Where(ant.Eq(&Credentials.UserID, userID)).
+		Count(t.Context())
 	ensure.Nil(t, err)
 	return n
 }
@@ -580,7 +592,9 @@ func TestSettingsAddPasskey(t *testing.T) {
 	ensure.StringContains(t, ta.flashOf(w, ta.as(bob)), "Passkey added.")
 	ensure.DeepEqual(t, w.Header().Get("Location"), pSettings)
 	ensure.DeepEqual(t, credCount(t, ta, bob.ID), int64(2))
-	row, err := ta.app.db.Credentials.Where(ant.Col(&Credentials.CredentialID).Eq(cred.ID)).Single(ctx)
+	row, err := ta.app.db.Credentials.
+		Where(ant.Col(&Credentials.CredentialID).Eq(cred.ID)).
+		Single(ctx)
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, row.UserID, bob.ID)
 
@@ -613,7 +627,9 @@ func TestSettingsPasskeyDelete(t *testing.T) {
 	}
 
 	_, _, cred2 := ta.addPasskey(bob)
-	row2, err := ta.app.db.Credentials.Where(ant.Col(&Credentials.CredentialID).Eq(cred2.ID)).Single(ctx)
+	row2, err := ta.app.db.Credentials.
+		Where(ant.Col(&Credentials.CredentialID).Eq(cred2.ID)).
+		Single(ctx)
 	ensure.Nil(t, err)
 
 	// another user's passkey is a no op
@@ -744,8 +760,12 @@ func invitesSent(t *testing.T, ta *testApp, userID int64) int64 {
 
 func pendingInvite(t *testing.T, ta *testApp, username string) *Invite {
 	t.Helper()
-	inv, err := ta.app.db.Invites.Where(ant.Eq(&Invites.Username, username), ant.IsNull(&Invites.UserID),
-		ta.app.inviteLive()).Single(t.Context())
+	inv, err := ta.app.db.Invites.
+		Where(
+			ant.Eq(&Invites.Username, username),
+			ant.IsNull(&Invites.UserID),
+			ta.app.inviteLive()).
+		Single(t.Context())
 	ensure.Nil(t, err, username)
 	return inv
 }
@@ -820,7 +840,9 @@ func TestInvitesCreate(t *testing.T) {
 	// the link works end to end
 	aw, _, _ := ta.acceptInvite(inv)
 	ensure.DeepEqual(t, aw.Code, http.StatusSeeOther, aw.Body.String())
-	bob, err := ta.app.db.Users.Where(ant.Eq(&Users.Username, "bob")).Single(ctx)
+	bob, err := ta.app.db.Users.
+		Where(ant.Eq(&Users.Username, "bob")).
+		Single(ctx)
 	ensure.Nil(t, err)
 	ensure.False(t, bob.PermAdmin)
 	ensure.False(t, bob.PermInvite)
@@ -1008,7 +1030,9 @@ func TestAdminList(t *testing.T) {
 		Username: "carol", CreatedBy: admin.ID, TTL: time.Hour})
 	ensure.Nil(t, err)
 	_, _, _ = ta.acceptInvite(inv)
-	carol, err := ta.app.db.Users.Where(ant.Eq(&Users.Username, "carol")).Single(ctx)
+	carol, err := ta.app.db.Users.
+		Where(ant.Eq(&Users.Username, "carol")).
+		Single(ctx)
 	ensure.Nil(t, err)
 	alice := ta.newUser("alice", "invite")
 	ta.addPasskey(alice)
@@ -1173,7 +1197,9 @@ func TestAdminRecovery(t *testing.T) {
 	si := ta.signIn(auth, cred)
 	ensure.DeepEqual(t, si.Header().Get("Location"), pHome)
 	ensure.StringContains(t, ta.get(pSettings, withCookies(si)).Body.String(), "<dd>bob</dd>")
-	row, err := ta.app.db.Credentials.Where(ant.Col(&Credentials.CredentialID).Eq(cred.ID)).Single(ctx)
+	row, err := ta.app.db.Credentials.
+		Where(ant.Col(&Credentials.CredentialID).Eq(cred.ID)).
+		Single(ctx)
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, row.UserID, bob.ID)
 	ensure.DeepEqual(t, invitesSent(t, ta, admin.ID), int64(0))

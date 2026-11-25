@@ -726,8 +726,11 @@ func unixTime(t time.Time) ant.UnixTime { return ant.UnixTime{Time: t} }
 // first when there is none. Reading it back after the insert makes two
 // racing starts agree.
 func (a *app) configDefault(ctx context.Context, key string, fresh []byte) ([]byte, error) {
-	_, err := a.db.Config.Upsert(ctx, &Config{Key: key, Value: fresh},
-		ant.OnConflict(&Configs.Key).DoNothing())
+	_, err := a.db.Config.Upsert(
+		ctx,
+		&Config{Key: key, Value: fresh},
+		ant.OnConflict(&Configs.Key).
+			DoNothing())
 	if err != nil {
 		return nil, serr.Wrap(err)
 	}

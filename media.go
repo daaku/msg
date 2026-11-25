@@ -269,7 +269,11 @@ func (a *app) dropUpload(ctx context.Context, f File) {
 	if err := a.s3.abortMultipart(ctx, fileKey(f, "original"), f.UploadID); err != nil {
 		fmt.Fprintf(os.Stderr, "abort upload %d: %v\n", f.ID, err)
 	}
-	_, err := a.db.Files.Where(ant.Eq(&Files.ID, f.ID), ant.Eq(&Files.Status, statusUploading)).Delete(ctx)
+	_, err := a.db.Files.
+		Where(
+			ant.Eq(&Files.ID, f.ID),
+			ant.Eq(&Files.Status, statusUploading)).
+		Delete(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "delete upload %d: %v\n", f.ID, err)
 	}
@@ -338,8 +342,15 @@ func (a *app) uploadComplete(r *http.Request, in uploadFileIn) (any, error) {
 	}
 
 	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		n, err := tx.Files.Where(ant.Eq(&Files.ID, file.ID), ant.Eq(&Files.Status, statusUploading)).
-			Update(ctx, ant.Set(&Files.Kind, kind), ant.Set(&Files.Status, status), ant.Set(&Files.UploadID, ""))
+		n, err := tx.Files.
+			Where(
+				ant.Eq(&Files.ID, file.ID),
+				ant.Eq(&Files.Status, statusUploading)).
+			Update(
+				ctx,
+				ant.Set(&Files.Kind, kind),
+				ant.Set(&Files.Status, status),
+				ant.Set(&Files.UploadID, ""))
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -383,8 +394,12 @@ func (a *app) uploadAbort(r *http.Request, in uploadFileIn) (any, error) {
 
 // uploading loads a file the signed in user is still uploading.
 func (a *app) uploading(ctx context.Context, id int64) (*File, error) {
-	f, err := a.db.Files.Where(ant.Eq(&Files.ID, id), ant.Eq(&Files.UserID, userFrom(ctx).ID),
-		ant.Eq(&Files.Status, statusUploading)).Single(ctx)
+	f, err := a.db.Files.
+		Where(
+			ant.Eq(&Files.ID, id),
+			ant.Eq(&Files.UserID, userFrom(ctx).ID),
+			ant.Eq(&Files.Status, statusUploading)).
+		Single(ctx)
 	if errors.Is(err, ant.ErrNotFound) {
 		return nil, errNotFound
 	}
@@ -454,7 +469,10 @@ func loadMessages(ctx context.Context, q *ant.Query[Message]) ([]*Message, error
 			return q.IncludeOne(&Previews.File)
 		}).
 		Include(&Messages.Reactions, func(q *ant.Query[Reaction]) *ant.Query[Reaction] {
-			return q.IncludeOne(&Reactions.User).OrderBy(&Reactions.CreatedAt).ThenBy(&Reactions.UserID)
+			return q.
+				IncludeOne(&Reactions.User).
+				OrderBy(&Reactions.CreatedAt).
+				ThenBy(&Reactions.UserID)
 		}).
 		All(ctx)
 	return ms, serr.Wrap(err)
@@ -578,9 +596,13 @@ func (a *app) chatMedia(w http.ResponseWriter, r *http.Request) error {
 		return errNotFound
 	}
 	// one more than a chat page can hold, to notice a longer range
-	rows, err := loadMessages(ctx, a.db.Messages.
-		Scope(inChat(v.Chat.ID)).Where(ant.Between(&Messages.ID, from, to)).
-		OrderBy(&Messages.ID).Limit(maxPage+1))
+	rows, err := loadMessages(
+		ctx,
+		a.db.Messages.
+			Scope(inChat(v.Chat.ID)).
+			Where(ant.Between(&Messages.ID, from, to)).
+			OrderBy(&Messages.ID).
+			Limit(maxPage+1))
 	if err != nil {
 		return err
 	}
@@ -712,8 +734,12 @@ func (a *app) deleteFile(ctx context.Context, db *AppDB, f File) (cleanup func()
 
 // cleanStaleUploads drops uploads that were started but never finished.
 func (a *app) cleanStaleUploads(ctx context.Context) {
-	files, err := a.db.Files.Where(ant.Eq(&Files.Status, statusUploading),
-		ant.Lt(&Files.CreatedAt, ant.UnixTime{Time: a.now().Add(-staleUploadAge)})).OrderBy(&Files.ID).All(ctx)
+	files, err := a.db.Files.
+		Where(
+			ant.Eq(&Files.Status, statusUploading),
+			ant.Lt(&Files.CreatedAt, ant.UnixTime{Time: a.now().Add(-staleUploadAge)})).
+		OrderBy(&Files.ID).
+		All(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "stale uploads: %+v\n", serr.Wrap(err))
 		return
@@ -1080,7 +1106,10 @@ func (a *app) processFile(ctx context.Context, f File) error {
 				ant.Set(&Files.ConvSize, stat.Size()))
 		}
 	}
-	changed, err := a.db.Files.Where(ant.Eq(&Files.ID, f.ID), ant.Eq(&Files.Status, statusProcessing)).
+	changed, err := a.db.Files.
+		Where(
+			ant.Eq(&Files.ID, f.ID),
+			ant.Eq(&Files.Status, statusProcessing)).
 		Update(ctx, ready...)
 	if err != nil {
 		removeStored()
@@ -1099,9 +1128,15 @@ func (a *app) processFile(ctx context.Context, f File) error {
 // was one.
 func (a *app) mediaOnce(ctx context.Context) bool {
 	claimed, err := a.db.Files.
-		Where(ant.Eq(&Files.Status, statusPending), ant.In(&Files.Kind, kindImage, kindVideo)).
-		OrderBy(&Files.ID).Limit(1).
-		UpdateReturning(ctx, ant.Set(&Files.Status, statusProcessing), ant.Inc(&Files.Attempts, 1))
+		Where(
+			ant.Eq(&Files.Status, statusPending),
+			ant.In(&Files.Kind, kindImage, kindVideo)).
+		OrderBy(&Files.ID).
+		Limit(1).
+		UpdateReturning(
+			ctx,
+			ant.Set(&Files.Status, statusProcessing),
+			ant.Inc(&Files.Attempts, 1))
 	if err != nil {
 		if ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "media claim: %+v\n", serr.Wrap(err))
@@ -1126,7 +1161,10 @@ func (a *app) mediaOnce(ctx context.Context) bool {
 		status = statusPending
 	}
 	fmt.Fprintf(os.Stderr, "media file %d (attempt %d, now %s): %v\n", f.ID, f.Attempts, status, err)
-	_, err = a.db.Files.Where(ant.Eq(&Files.ID, f.ID), ant.Eq(&Files.Status, statusProcessing)).
+	_, err = a.db.Files.
+		Where(
+			ant.Eq(&Files.ID, f.ID),
+			ant.Eq(&Files.Status, statusProcessing)).
 		Update(ctx, ant.Set(&Files.Status, status))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "media file %d: %+v\n", f.ID, serr.Wrap(err))
@@ -1139,7 +1177,8 @@ func (a *app) mediaOnce(ctx context.Context) bool {
 
 // resetProcessing puts back the files a stopped worker was converting.
 func (a *app) resetProcessing(ctx context.Context) error {
-	_, err := a.db.Files.Where(ant.Eq(&Files.Status, statusProcessing)).
+	_, err := a.db.Files.
+		Where(ant.Eq(&Files.Status, statusProcessing)).
 		Update(ctx, ant.Set(&Files.Status, statusPending))
 	return serr.Wrap(err)
 }
@@ -1555,13 +1594,18 @@ func (a *app) processPreview(ctx context.Context, p Preview) {
 			fileID = &f.ID
 		}
 		// A claimed preview is failed until it is ready, see previewOnce.
-		n, err := tx.Previews.Where(ant.Eq(&Previews.MessageID, p.MessageID), ant.Eq(&Previews.URL, p.URL),
-			ant.Eq(&Previews.Status, previewFailed)).Update(ctx,
-			ant.Set(&Previews.Status, previewReady),
-			ant.Set(&Previews.Title, data.Title),
-			ant.Set(&Previews.Description, data.Description),
-			ant.Set(&Previews.SiteName, data.SiteName),
-			ant.Set(&Previews.FileID, fileID))
+		n, err := tx.Previews.
+			Where(
+				ant.Eq(&Previews.MessageID, p.MessageID),
+				ant.Eq(&Previews.URL, p.URL),
+				ant.Eq(&Previews.Status, previewFailed)).
+			Update(
+				ctx,
+				ant.Set(&Previews.Status, previewReady),
+				ant.Set(&Previews.Title, data.Title),
+				ant.Set(&Previews.Description, data.Description),
+				ant.Set(&Previews.SiteName, data.SiteName),
+				ant.Set(&Previews.FileID, fileID))
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -1586,8 +1630,10 @@ func (a *app) processPreview(ctx context.Context, p Preview) {
 func (a *app) previewOnce(ctx context.Context) bool {
 	// A preview is tried once: claiming it marks it failed, and success
 	// later marks it ready. A crash in between leaves it failed.
-	claimed, err := a.db.Previews.Where(ant.Eq(&Previews.Status, previewPending)).
-		OrderBy(&Previews.MessageID).Limit(1).
+	claimed, err := a.db.Previews.
+		Where(ant.Eq(&Previews.Status, previewPending)).
+		OrderBy(&Previews.MessageID).
+		Limit(1).
 		UpdateReturning(ctx, ant.Set(&Previews.Status, previewFailed))
 	if err != nil {
 		if ctx.Err() == nil {
@@ -1637,7 +1683,9 @@ func (a *app) requestPreview(ctx context.Context, msg Message) {
 		return
 	}
 	err := a.db.Previews.Insert(ctx, &Preview{
-		MessageID: msg.ID, URL: u, Status: previewPending,
+		MessageID: msg.ID,
+		URL:       u,
+		Status:    previewPending,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "preview create: %+v\n", serr.Wrap(err))
@@ -1650,7 +1698,9 @@ func (a *app) requestPreview(ctx context.Context, msg Message) {
 // returned cleanup deletes the image object and must run after commit.
 func (a *app) dropPreview(ctx context.Context, tx *AppDB, messageID int64) (cleanup func(), err error) {
 	cleanup = func() {}
-	p, err := tx.Previews.IncludeOne(&Previews.File).Find(ctx, messageID)
+	p, err := tx.Previews.
+		IncludeOne(&Previews.File).
+		Find(ctx, messageID)
 	if errors.Is(err, ant.ErrNotFound) {
 		return cleanup, nil
 	}

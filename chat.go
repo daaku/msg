@@ -105,22 +105,31 @@ func (a *app) dmOther(ctx context.Context, chat Chat, viewer *User) (User, error
 	if !chat.IsDM {
 		return User{}, nil
 	}
-	u, err := a.db.Users.Where(ant.Ne(&Users.ID, viewer.ID),
-		ant.Has(&Users.Memberships, ant.Eq(&Members.ChatID, chat.ID))).First(ctx)
+	u, err := a.db.Users.
+		Where(
+			ant.Ne(&Users.ID, viewer.ID),
+			ant.Has(&Users.Memberships, ant.Eq(&Members.ChatID, chat.ID))).
+		First(ctx)
 	return orZero(User{}, u, err)
 }
 
 // chatUsers returns the members of a chat by username.
 func (a *app) chatUsers(ctx context.Context, chatID int64) ([]*User, error) {
-	users, err := a.db.Users.Where(ant.Has(&Users.Memberships, ant.Eq(&Members.ChatID, chatID))).
-		OrderBy(&Users.Username).All(ctx)
+	users, err := a.db.Users.
+		Where(ant.Has(&Users.Memberships, ant.Eq(&Members.ChatID, chatID))).
+		OrderBy(&Users.Username).
+		All(ctx)
 	return users, serr.Wrap(err)
 }
 
 // memberIDs returns the user ids of the members of a chat.
 func (a *app) memberIDs(ctx context.Context, chatID int64) ([]int64, error) {
-	ids, err := ant.Pluck(ctx, a.db.Members.Where(ant.Eq(&Members.ChatID, chatID)).
-		OrderBy(&Members.UserID), &Members.UserID)
+	ids, err := ant.Pluck(
+		ctx,
+		a.db.Members.
+			Where(ant.Eq(&Members.ChatID, chatID)).
+			OrderBy(&Members.UserID),
+		&Members.UserID)
 	return ids, serr.Wrap(err)
 }
 
@@ -291,16 +300,28 @@ func (a *app) messagesAfter(ctx context.Context, userID, id int64, limit int) ([
 	if err != nil || len(chats) == 0 {
 		return nil, serr.Wrap(err)
 	}
-	rows, err := a.db.Messages.Where(ant.Gt(&Messages.ID, id), ant.In(&Messages.ChatID, chats...)).
-		IncludeOne(&Messages.Chat).IncludeOne(&Messages.User).IncludeOne(&Messages.File).
-		OrderByDesc(&Messages.ID).Limit(limit).All(ctx)
+	rows, err := a.db.Messages.
+		Where(
+			ant.Gt(&Messages.ID, id),
+			ant.In(&Messages.ChatID, chats...)).
+		IncludeOne(&Messages.Chat).
+		IncludeOne(&Messages.User).
+		IncludeOne(&Messages.File).
+		OrderByDesc(&Messages.ID).
+		Limit(limit).
+		All(ctx)
 	slices.Reverse(rows)
 	return rows, serr.Wrap(err)
 }
 
 // lastMessageID is the id of the newest message of all, 0 for none.
 func (a *app) lastMessageID(ctx context.Context) (int64, error) {
-	ids, err := ant.Pluck(ctx, a.db.Messages.OrderByDesc(&Messages.ID).Limit(1), &Messages.ID)
+	ids, err := ant.Pluck(
+		ctx,
+		a.db.Messages.
+			OrderByDesc(&Messages.ID).
+			Limit(1),
+		&Messages.ID)
 	if err != nil || len(ids) == 0 {
 		return 0, serr.Wrap(err)
 	}
@@ -473,23 +494,36 @@ func (a *app) chatPage(w http.ResponseWriter, r *http.Request, user *User, activ
 func (a *app) chatShell(w http.ResponseWriter, r *http.Request, user *User, active *Chat, archived bool, pane g.Node) error {
 	ctx := r.Context()
 	chats, err := a.db.Chats.
-		Where(ant.Has(&Chats.Members, ant.Eq(&Members.UserID, user.ID), ant.Eq(&Members.Archived, archived))).
+		Where(
+			ant.Has(
+				&Chats.Members,
+				ant.Eq(&Members.UserID, user.ID),
+				ant.Eq(&Members.Archived, archived))).
 		// Only the other member of a direct message, for its name and picture.
 		Include(&Chats.Members, func(q *ant.Query[Member]) *ant.Query[Member] {
-			return q.Where(ant.Ne(&Members.UserID, user.ID), ant.HasOne(&Members.Chat, ant.Eq(&Chats.IsDM, true))).
+			return q.
+				Where(
+					ant.Ne(&Members.UserID, user.ID),
+					ant.HasOne(&Members.Chat, ant.Eq(&Chats.IsDM, true))).
 				IncludeOne(&Members.User)
 		}).
 		IncludeOne(&Chats.Last, func(q *ant.Query[Message]) *ant.Query[Message] {
-			return q.IncludeOne(&Messages.User).IncludeOne(&Messages.File)
+			return q.
+				IncludeOne(&Messages.User).
+				IncludeOne(&Messages.File)
 		}).
-		OrderByDesc(&Chats.LastMessageAt).ThenByDesc(&Chats.ID).
+		OrderByDesc(&Chats.LastMessageAt).
+		ThenByDesc(&Chats.ID).
 		All(ctx)
 	if err != nil {
 		return serr.Wrap(err)
 	}
 	var archivedCount int64
 	if !archived {
-		archivedCount, err = a.db.Members.Where(ant.Eq(&Members.UserID, user.ID), ant.Eq(&Members.Archived, true)).
+		archivedCount, err = a.db.Members.
+			Where(
+				ant.Eq(&Members.UserID, user.ID),
+				ant.Eq(&Members.Archived, true)).
 			Count(ctx)
 		if err != nil {
 			return serr.Wrap(err)
@@ -635,7 +669,10 @@ func (a *app) setArchived(w http.ResponseWriter, r *http.Request, archived bool)
 	if err != nil {
 		return err
 	}
-	_, err = a.db.Members.Where(ant.Eq(&Members.ChatID, v.Chat.ID), ant.Eq(&Members.UserID, v.User.ID)).
+	_, err = a.db.Members.
+		Where(
+			ant.Eq(&Members.ChatID, v.Chat.ID),
+			ant.Eq(&Members.UserID, v.User.ID)).
 		Update(r.Context(), ant.Set(&Members.Archived, archived))
 	if err != nil {
 		return serr.Wrap(err)
@@ -700,8 +737,13 @@ func (a *app) addMembers(ctx context.Context, db *AppDB, chatID, addedBy int64, 
 	for i, id := range existing {
 		rows[i] = &Member{ChatID: chatID, UserID: id, AddedBy: addedBy}
 	}
-	_, err = db.Members.InsertMany(ctx, rows, ant.WithConflict(
-		ant.OnConflict(&Members.ChatID).And(ant.F(&Members.UserID)).DoNothing()))
+	_, err = db.Members.InsertMany(
+		ctx,
+		rows,
+		ant.WithConflict(
+			ant.OnConflict(&Members.ChatID).
+				And(ant.F(&Members.UserID)).
+				DoNothing()))
 	return serr.Wrap(err)
 }
 
@@ -735,7 +777,10 @@ func nameInput(value string) g.Node {
 
 func (a *app) newGroup(w http.ResponseWriter, r *http.Request) error {
 	user := userFrom(r.Context())
-	others, err := a.db.Users.Where(ant.Ne(&Users.ID, user.ID)).OrderBy(&Users.Username).All(r.Context())
+	others, err := a.db.Users.
+		Where(ant.Ne(&Users.ID, user.ID)).
+		OrderBy(&Users.Username).
+		All(r.Context())
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -782,7 +827,11 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) error {
 	}
 	n := pageSize(r.URL.Query().Get("n"))
 	msgs := a.db.Messages.Scope(inChat(v.Chat.ID))
-	rows, err := loadMessages(ctx, msgs.OrderByDesc(&Messages.ID).Limit(int(n)))
+	rows, err := loadMessages(
+		ctx,
+		msgs.
+			OrderByDesc(&Messages.ID).
+			Limit(int(n)))
 	if err != nil {
 		return err
 	}
@@ -1052,13 +1101,18 @@ func (a *app) createMessage(ctx context.Context, chat Chat, userID int64, body s
 		}
 		// New activity is never hidden: everyone else who archived the chat
 		// gets it back. The author's own flag is left alone.
-		_, err := tx.Members.Where(ant.Eq(&Members.ChatID, chat.ID), ant.Ne(&Members.UserID, userID),
-			ant.Eq(&Members.Archived, true)).Update(ctx, ant.Set(&Members.Archived, false))
+		_, err := tx.Members.
+			Where(
+				ant.Eq(&Members.ChatID, chat.ID),
+				ant.Ne(&Members.UserID, userID),
+				ant.Eq(&Members.Archived, true)).
+			Update(ctx, ant.Set(&Members.Archived, false))
 		if err != nil {
 			return serr.Wrap(err)
 		}
-		_, err = tx.Chats.Where(ant.Eq(&Chats.ID, chat.ID)).Update(ctx,
-			ant.Set(&Chats.LastMessageAt, msg.CreatedAt))
+		_, err = tx.Chats.
+			Where(ant.Eq(&Chats.ID, chat.ID)).
+			Update(ctx, ant.Set(&Chats.LastMessageAt, msg.CreatedAt))
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -1122,8 +1176,10 @@ func (a *app) chatInfo(w http.ResponseWriter, r *http.Request) error {
 
 	var manage g.Node
 	if v.Manage {
-		others, err := a.db.Users.Where(ant.HasNone(&Users.Memberships, ant.Eq(&Members.ChatID, chatID))).
-			OrderBy(&Users.Username).All(ctx)
+		others, err := a.db.Users.
+			Where(ant.HasNone(&Users.Memberships, ant.Eq(&Members.ChatID, chatID))).
+			OrderBy(&Users.Username).
+			All(ctx)
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -1179,7 +1235,9 @@ func (a *app) chatRename(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return a.flash(w, r, back, Flash{Kind: flashError, Content: err.Error()})
 	}
-	_, err = a.db.Chats.Where(ant.Eq(&Chats.ID, v.Chat.ID)).Update(r.Context(), ant.Set(&Chats.Name, name))
+	_, err = a.db.Chats.
+		Where(ant.Eq(&Chats.ID, v.Chat.ID)).
+		Update(r.Context(), ant.Set(&Chats.Name, name))
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -1202,12 +1260,16 @@ func (a *app) chatIcon(w http.ResponseWriter, r *http.Request) error {
 		return a.flash(w, r, back, Flash{Kind: flashError, Content: msgBadPicture})
 	}
 	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		_, err := tx.ChatIcons.Upsert(ctx, &ChatIcon{ChatID: v.Chat.ID, Image: img},
+		_, err := tx.ChatIcons.Upsert(
+			ctx,
+			&ChatIcon{ChatID: v.Chat.ID, Image: img},
 			ant.OnConflict(&ChatIcons.ChatID))
 		if err != nil {
 			return serr.Wrap(err)
 		}
-		_, err = tx.Chats.Where(ant.Eq(&Chats.ID, v.Chat.ID)).Update(ctx, ant.Set(&Chats.Icon, name))
+		_, err = tx.Chats.
+			Where(ant.Eq(&Chats.ID, v.Chat.ID)).
+			Update(ctx, ant.Set(&Chats.Icon, name))
 		return serr.Wrap(err)
 	})
 	if err != nil {
@@ -1224,10 +1286,15 @@ func (a *app) chatIconRemove(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		if _, err := tx.ChatIcons.Where(ant.Eq(&ChatIcons.ChatID, v.Chat.ID)).Delete(ctx); err != nil {
+		_, err := tx.ChatIcons.
+			Where(ant.Eq(&ChatIcons.ChatID, v.Chat.ID)).
+			Delete(ctx)
+		if err != nil {
 			return serr.Wrap(err)
 		}
-		_, err := tx.Chats.Where(ant.Eq(&Chats.ID, v.Chat.ID)).Update(ctx, ant.Set(&Chats.Icon, ""))
+		_, err = tx.Chats.
+			Where(ant.Eq(&Chats.ID, v.Chat.ID)).
+			Update(ctx, ant.Set(&Chats.Icon, ""))
 		return serr.Wrap(err)
 	})
 	if err != nil {
@@ -1291,10 +1358,15 @@ func (a *app) chatMembersRemove(w http.ResponseWriter, r *http.Request) error {
 	}
 	back := chatPath(v.Chat.ID) + "/info"
 	if id == v.Chat.CreatedBy {
-		return a.flash(w, r, back, Flash{Kind: flashError,
-			Content: "The creator of a group cannot be removed."})
+		return a.flash(w, r, back, Flash{
+			Kind:    flashError,
+			Content: "The creator of a group cannot be removed.",
+		})
 	}
-	_, err = a.db.Members.Where(ant.Eq(&Members.ChatID, v.Chat.ID), ant.Eq(&Members.UserID, id)).
+	_, err = a.db.Members.
+		Where(
+			ant.Eq(&Members.ChatID, v.Chat.ID),
+			ant.Eq(&Members.UserID, id)).
 		Delete(r.Context())
 	if err != nil {
 		return serr.Wrap(err)
@@ -1335,7 +1407,10 @@ func (a *app) startDM(ctx context.Context, userID, otherID int64) (chat Chat, cr
 
 func (a *app) dm(w http.ResponseWriter, r *http.Request) error {
 	user := userFrom(r.Context())
-	others, err := a.db.Users.Where(ant.Ne(&Users.ID, user.ID)).OrderBy(&Users.Username).All(r.Context())
+	others, err := a.db.Users.
+		Where(ant.Ne(&Users.ID, user.ID)).
+		OrderBy(&Users.Username).
+		All(r.Context())
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -1360,9 +1435,13 @@ func (a *app) dmPost(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || otherID == user.ID {
 		return errNotFound
 	}
-	if exists, err := a.db.Users.Where(ant.Eq(&Users.ID, otherID)).Exists(ctx); err != nil {
+	exists, err := a.db.Users.
+		Where(ant.Eq(&Users.ID, otherID)).
+		Exists(ctx)
+	if err != nil {
 		return serr.Wrap(err)
-	} else if !exists {
+	}
+	if !exists {
 		return errNotFound
 	}
 	chat, created, err := a.startDM(ctx, user.ID, otherID)
@@ -1440,7 +1519,9 @@ func (a *app) chatMessage(r *http.Request) (chatView, Message, error) {
 	if err != nil {
 		return v, Message{}, errNotFound
 	}
-	m, err := a.db.Messages.Scope(inChat(v.Chat.ID)).Where(ant.Eq(&Messages.ID, id)).
+	m, err := a.db.Messages.
+		Scope(inChat(v.Chat.ID)).
+		Where(ant.Eq(&Messages.ID, id)).
 		Single(r.Context())
 	if errors.Is(err, ant.ErrNotFound) {
 		return v, Message{}, errNotFound
@@ -1460,7 +1541,10 @@ func inChat(chatID int64) func(*ant.Query[Message]) *ant.Query[Message] {
 
 // messageInChat reports whether message id is in chat chatID.
 func (a *app) messageInChat(ctx context.Context, id, chatID int64) (bool, error) {
-	ok, err := a.db.Messages.Scope(inChat(chatID)).Where(ant.Eq(&Messages.ID, id)).Exists(ctx)
+	ok, err := a.db.Messages.
+		Scope(inChat(chatID)).
+		Where(ant.Eq(&Messages.ID, id)).
+		Exists(ctx)
 	return ok, serr.Wrap(err)
 }
 
@@ -1498,13 +1582,19 @@ func (a *app) messageEditPost(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if body == "" {
-		return a.flash(w, r, messagePath(v.Chat.ID, m.ID)+"/edit", Flash{Kind: flashError,
-			Content: "A message cannot be empty. Delete it instead."})
+		return a.flash(w, r, messagePath(v.Chat.ID, m.ID)+"/edit", Flash{
+			Kind:    flashError,
+			Content: "A message cannot be empty. Delete it instead.",
+		})
 	}
 	if body != m.Body {
 		m.Body, m.EditedAt = body, unixTime(a.now())
-		_, err := a.db.Messages.Where(ant.Eq(&Messages.ID, m.ID)).Update(ctx,
-			ant.Set(&Messages.Body, m.Body), ant.Set(&Messages.EditedAt, m.EditedAt))
+		_, err := a.db.Messages.
+			Where(ant.Eq(&Messages.ID, m.ID)).
+			Update(
+				ctx,
+				ant.Set(&Messages.Body, m.Body),
+				ant.Set(&Messages.EditedAt, m.EditedAt))
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -1666,8 +1756,12 @@ func (a *app) chatReact(w http.ResponseWriter, r *http.Request) error {
 		return errNotFound
 	}
 	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		n, err := tx.Reactions.Where(ant.Eq(&Reactions.MessageID, msgID), ant.Eq(&Reactions.UserID, v.User.ID),
-			ant.Eq(&Reactions.Emoji, emoji)).Delete(ctx)
+		n, err := tx.Reactions.
+			Where(
+				ant.Eq(&Reactions.MessageID, msgID),
+				ant.Eq(&Reactions.UserID, v.User.ID),
+				ant.Eq(&Reactions.Emoji, emoji)).
+			Delete(ctx)
 		if err != nil || n > 0 {
 			return serr.Wrap(err)
 		}

@@ -78,7 +78,9 @@ func TestGroupCreate(t *testing.T) {
 		"user": {idStr(bob.ID), "9999"},
 	}, ta.as(alice))
 	ensure.DeepEqual(t, w.Code, http.StatusSeeOther, w.Body.String())
-	chats, err := ta.app.db.Chats.Where(ant.Eq(&Chats.CreatedBy, alice.ID)).All(ctx)
+	chats, err := ta.app.db.Chats.
+		Where(ant.Eq(&Chats.CreatedBy, alice.ID)).
+		All(ctx)
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, len(chats), 1)
 	chat := chats[0]
@@ -363,7 +365,9 @@ func TestDMStart(t *testing.T) {
 
 	w = ta.post(pDM, url.Values{"user": {idStr(bob.ID)}}, ta.as(alice))
 	ensure.DeepEqual(t, w.Code, http.StatusSeeOther)
-	chat, err := ta.app.db.Chats.Where(ant.Eq(&Chats.DMKey, new(fmt.Sprintf("%d:%d", alice.ID, bob.ID)))).Single(ctx)
+	chat, err := ta.app.db.Chats.
+		Where(ant.Eq(&Chats.DMKey, new(fmt.Sprintf("%d:%d", alice.ID, bob.ID)))).
+		Single(ctx)
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, w.Header().Get("Location"), chatPath(chat.ID))
 	ensure.True(t, chat.IsDM)
@@ -546,7 +550,10 @@ func TestSend(t *testing.T) {
 	w := ta.post(send, url.Values{"body": {"  hello\r\nthere  "}}, ta.as(bob))
 	ensure.DeepEqual(t, w.Code, http.StatusSeeOther)
 	ensure.DeepEqual(t, w.Header().Get("Location"), chatPath(chat.ID))
-	rows, err := ta.app.db.Messages.Scope(inChat(chat.ID)).IncludeOne(&Messages.User).All(ctx)
+	rows, err := ta.app.db.Messages.
+		Scope(inChat(chat.ID)).
+		IncludeOne(&Messages.User).
+		All(ctx)
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, len(rows), 1)
 	m := rows[0]

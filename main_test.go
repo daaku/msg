@@ -646,9 +646,13 @@ func (ta *testApp) newUser(username string, perms ...string) *testUser {
 			"UPDATE users SET perm_"+p+" = TRUE WHERE username = ?", username)
 		ensure.Nil(t, err)
 	}
-	user, err := ta.app.db.Users.Where(ant.Eq(&Users.Username, username)).Single(t.Context())
+	user, err := ta.app.db.Users.
+		Where(ant.Eq(&Users.Username, username)).
+		Single(t.Context())
 	ensure.Nil(t, err)
-	row, err := ta.app.db.Credentials.Where(ant.Col(&Credentials.CredentialID).Eq(cred.ID)).Single(t.Context())
+	row, err := ta.app.db.Credentials.
+		Where(ant.Col(&Credentials.CredentialID).Eq(cred.ID)).
+		Single(t.Context())
 	ensure.Nil(t, err)
 	return &testUser{
 		User:   *user,

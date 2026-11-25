@@ -17,27 +17,35 @@ import (
 // statUser adds the counts in d to the stats of d.UserID. Pass the tx of a
 // db.Tx to count inside a transaction.
 func (a *app) statUser(ctx context.Context, db *AppDB, d UserStat) error {
-	_, err := db.UserStats.Upsert(ctx, &d, ant.OnConflict(&UserStats.UserID).Set(
-		ant.Inc(&UserStats.MessagesSent, d.MessagesSent),
-		ant.Inc(&UserStats.ImagesUploaded, d.ImagesUploaded),
-		ant.Inc(&UserStats.VideosUploaded, d.VideosUploaded),
-		ant.Inc(&UserStats.FilesUploaded, d.FilesUploaded),
-		ant.Inc(&UserStats.BytesUploaded, d.BytesUploaded),
-		ant.Inc(&UserStats.BytesDownloaded, d.BytesDownloaded),
-		ant.Inc(&UserStats.PushesSent, d.PushesSent),
-		ant.Inc(&UserStats.PushesOpened, d.PushesOpened),
-		ant.Inc(&UserStats.InvitesSent, d.InvitesSent)))
+	_, err := db.UserStats.Upsert(
+		ctx,
+		&d,
+		ant.OnConflict(&UserStats.UserID).
+			Set(
+				ant.Inc(&UserStats.MessagesSent, d.MessagesSent),
+				ant.Inc(&UserStats.ImagesUploaded, d.ImagesUploaded),
+				ant.Inc(&UserStats.VideosUploaded, d.VideosUploaded),
+				ant.Inc(&UserStats.FilesUploaded, d.FilesUploaded),
+				ant.Inc(&UserStats.BytesUploaded, d.BytesUploaded),
+				ant.Inc(&UserStats.BytesDownloaded, d.BytesDownloaded),
+				ant.Inc(&UserStats.PushesSent, d.PushesSent),
+				ant.Inc(&UserStats.PushesOpened, d.PushesOpened),
+				ant.Inc(&UserStats.InvitesSent, d.InvitesSent)))
 	return serr.Wrap(err)
 }
 
 // statChat adds the counts in d to the stats of d.ChatID.
 func (a *app) statChat(ctx context.Context, db *AppDB, d ChatStat) error {
-	_, err := db.ChatStats.Upsert(ctx, &d, ant.OnConflict(&ChatStats.ChatID).Set(
-		ant.Inc(&ChatStats.ImagesUploaded, d.ImagesUploaded),
-		ant.Inc(&ChatStats.VideosUploaded, d.VideosUploaded),
-		ant.Inc(&ChatStats.FilesUploaded, d.FilesUploaded),
-		ant.Inc(&ChatStats.BytesUploaded, d.BytesUploaded),
-		ant.Inc(&ChatStats.BytesDownloaded, d.BytesDownloaded)))
+	_, err := db.ChatStats.Upsert(
+		ctx,
+		&d,
+		ant.OnConflict(&ChatStats.ChatID).
+			Set(
+				ant.Inc(&ChatStats.ImagesUploaded, d.ImagesUploaded),
+				ant.Inc(&ChatStats.VideosUploaded, d.VideosUploaded),
+				ant.Inc(&ChatStats.FilesUploaded, d.FilesUploaded),
+				ant.Inc(&ChatStats.BytesUploaded, d.BytesUploaded),
+				ant.Inc(&ChatStats.BytesDownloaded, d.BytesDownloaded)))
 	return serr.Wrap(err)
 }
 
@@ -130,11 +138,13 @@ func (a *app) chatStatsSection(ctx context.Context, chatID int64) (g.Node, error
 
 // adminGroups lists every group, never direct messages, with its stats.
 func (a *app) adminGroups(w http.ResponseWriter, r *http.Request) error {
-	groups, err := a.db.Chats.Where(ant.Eq(&Chats.IsDM, false)).
+	groups, err := a.db.Chats.
+		Where(ant.Eq(&Chats.IsDM, false)).
 		IncludeOne(&Chats.Creator).
 		IncludeOne(&Chats.Stats).
 		With(&Chats.MemberCount, ant.CountRelated(&Chats.Members)).
-		OrderBy(&Chats.Name).ThenBy(&Chats.ID).
+		OrderBy(&Chats.Name).
+		ThenBy(&Chats.ID).
 		All(r.Context())
 	if err != nil {
 		return serr.Wrap(err)

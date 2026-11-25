@@ -117,8 +117,10 @@ func (a *app) waUserFor(ctx context.Context, handle []byte, name string, userID 
 
 // credentials returns the passkeys of userID, oldest first.
 func (a *app) credentials(ctx context.Context, userID int64) ([]*Credential, error) {
-	creds, err := a.db.Credentials.Where(ant.Eq(&Credentials.UserID, userID)).
-		OrderBy(&Credentials.ID).All(ctx)
+	creds, err := a.db.Credentials.
+		Where(ant.Eq(&Credentials.UserID, userID)).
+		OrderBy(&Credentials.ID).
+		All(ctx)
 	return creds, serr.Wrap(err)
 }
 
@@ -272,8 +274,10 @@ func (a *app) withSession(w http.ResponseWriter, r *http.Request) (*http.Request
 		}
 		return r, nil
 	}
-	user, err := a.db.Users.Where(ant.Eq(&Users.ID, s.UserID),
-		ant.Has(&Users.Credentials, ant.Eq(&Credentials.ID, s.CredentialID))).
+	user, err := a.db.Users.
+		Where(
+			ant.Eq(&Users.ID, s.UserID),
+			ant.Has(&Users.Credentials, ant.Eq(&Credentials.ID, s.CredentialID))).
 		Single(r.Context())
 	if errors.Is(err, ant.ErrNotFound) {
 		sookie.Del(w, r, c)
@@ -361,7 +365,9 @@ func (a *app) signInPost(w http.ResponseWriter, r *http.Request) error {
 	var lookupErr error
 	_, cred, err := a.wa.ValidatePasskeyLogin(
 		func(rawID, userHandle []byte) (webauthn.User, error) {
-			user, lookupErr = a.db.Users.Where(ant.Col(&Users.Handle).Eq(userHandle)).Single(ctx)
+			user, lookupErr = a.db.Users.
+				Where(ant.Col(&Users.Handle).Eq(userHandle)).
+				Single(ctx)
 			if lookupErr != nil {
 				return nil, lookupErr
 			}
@@ -376,7 +382,9 @@ func (a *app) signInPost(w http.ResponseWriter, r *http.Request) error {
 		return fail("This passkey is not registered here.")
 	}
 
-	row, err := a.db.Credentials.Where(ant.Col(&Credentials.CredentialID).Eq(cred.ID)).Single(ctx)
+	row, err := a.db.Credentials.
+		Where(ant.Col(&Credentials.CredentialID).Eq(cred.ID)).
+		Single(ctx)
 	if errors.Is(err, ant.ErrNotFound) || (err == nil && row.UserID != user.ID) {
 		return fail("This passkey is not registered here.")
 	}
@@ -387,9 +395,12 @@ func (a *app) signInPost(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return serr.Wrap(err)
 	}
-	_, err = a.db.Credentials.Where(ant.Eq(&Credentials.ID, row.ID)).Update(ctx,
-		ant.Set(&Credentials.Credential, credJSON),
-		ant.Set(&Credentials.LastUsedAt, unixTime(a.now())))
+	_, err = a.db.Credentials.
+		Where(ant.Eq(&Credentials.ID, row.ID)).
+		Update(
+			ctx,
+			ant.Set(&Credentials.Credential, credJSON),
+			ant.Set(&Credentials.LastUsedAt, unixTime(a.now())))
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -446,16 +457,23 @@ func (a *app) inviteLive() ant.Cond {
 
 // pendingLinks returns the live add passkey links of userID, newest first.
 func (a *app) pendingLinks(ctx context.Context, db *AppDB, userID int64) ([]*Invite, error) {
-	links, err := db.Invites.Where(ant.Eq(&Invites.UserID, new(userID)), a.inviteLive()).
-		OrderByDesc(&Invites.ID).All(ctx)
+	links, err := db.Invites.
+		Where(
+			ant.Eq(&Invites.UserID, new(userID)),
+			a.inviteLive()).
+		OrderByDesc(&Invites.ID).
+		All(ctx)
 	return links, serr.Wrap(err)
 }
 
 // revokeLink deletes the add passkey link id of userID, reporting whether
 // there was one.
 func (a *app) revokeLink(ctx context.Context, id, userID int64) (bool, error) {
-	n, err := a.db.Invites.Where(ant.Eq(&Invites.ID, id),
-		ant.Eq(&Invites.UserID, new(userID))).Delete(ctx)
+	n, err := a.db.Invites.
+		Where(
+			ant.Eq(&Invites.ID, id),
+			ant.Eq(&Invites.UserID, new(userID))).
+		Delete(ctx)
 	return n > 0, serr.Wrap(err)
 }
 
@@ -472,7 +490,10 @@ func (a *app) inviteURL(inv *Invite) string {
 func (a *app) inviteFor(w http.ResponseWriter, r *http.Request) (*Invite, error) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
-	inv, err := a.db.Invites.Where(ant.Eq(&Invites.Token, r.PathValue("token")), a.inviteLive()).
+	inv, err := a.db.Invites.
+		Where(
+			ant.Eq(&Invites.Token, r.PathValue("token")),
+			a.inviteLive()).
 		Single(r.Context())
 	if errors.Is(err, ant.ErrNotFound) {
 		return inv, httpErr(http.StatusNotFound, msgInviteInvalid)
@@ -530,7 +551,10 @@ func (a *app) invitePost(w http.ResponseWriter, r *http.Request) error {
 	var row *Credential
 	err = a.db.Tx(ctx, func(tx *AppDB) error {
 		// Deleting the invite first is what makes the link single use.
-		deleted, err := tx.Invites.Where(ant.Eq(&Invites.Token, inv.Token), a.inviteLive()).
+		deleted, err := tx.Invites.
+			Where(
+				ant.Eq(&Invites.Token, inv.Token),
+				a.inviteLive()).
 			DeleteReturning(ctx)
 		if err != nil {
 			return serr.Wrap(err)
@@ -583,7 +607,10 @@ func (a *app) bootstrap(ctx context.Context) error {
 	}
 	var inv *Invite
 	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		_, err := tx.Invites.Where(ant.IsNull(&Invites.CreatedBy), ant.IsNull(&Invites.UserID)).
+		_, err := tx.Invites.
+			Where(
+				ant.IsNull(&Invites.CreatedBy),
+				ant.IsNull(&Invites.UserID)).
 			Delete(ctx)
 		if err != nil {
 			return serr.Wrap(err)
@@ -792,12 +819,16 @@ func (a *app) settingsAvatar(w http.ResponseWriter, r *http.Request) error {
 		return a.flash(w, r, pSettings, Flash{Kind: flashError, Content: msgBadPicture})
 	}
 	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		_, err := tx.Avatars.Upsert(ctx, &Avatar{UserID: user.ID, Image: img},
+		_, err := tx.Avatars.Upsert(
+			ctx,
+			&Avatar{UserID: user.ID, Image: img},
 			ant.OnConflict(&Avatars.UserID))
 		if err != nil {
 			return serr.Wrap(err)
 		}
-		_, err = tx.Users.Where(ant.Eq(&Users.ID, user.ID)).Update(ctx, ant.Set(&Users.Avatar, name))
+		_, err = tx.Users.
+			Where(ant.Eq(&Users.ID, user.ID)).
+			Update(ctx, ant.Set(&Users.Avatar, name))
 		return serr.Wrap(err)
 	})
 	if err != nil {
@@ -810,10 +841,15 @@ func (a *app) settingsAvatarRemove(w http.ResponseWriter, r *http.Request) error
 	ctx := r.Context()
 	user := userFrom(ctx)
 	err := a.db.Tx(ctx, func(tx *AppDB) error {
-		if _, err := tx.Avatars.Where(ant.Eq(&Avatars.UserID, user.ID)).Delete(ctx); err != nil {
+		_, err := tx.Avatars.
+			Where(ant.Eq(&Avatars.UserID, user.ID)).
+			Delete(ctx)
+		if err != nil {
 			return serr.Wrap(err)
 		}
-		_, err := tx.Users.Where(ant.Eq(&Users.ID, user.ID)).Update(ctx, ant.Set(&Users.Avatar, ""))
+		_, err = tx.Users.
+			Where(ant.Eq(&Users.ID, user.ID)).
+			Update(ctx, ant.Set(&Users.Avatar, ""))
 		return serr.Wrap(err)
 	})
 	if err != nil {
@@ -830,8 +866,13 @@ func (a *app) avatarImage(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return errNotFound
 	}
-	img, err := a.db.Avatars.Where(ant.Eq(&Avatars.UserID, id),
-		ant.Exists(a.db.Users.Where(ant.Eq(&Users.ID, id), ant.Eq(&Users.Avatar, r.PathValue("name"))))).
+	img, err := a.db.Avatars.
+		Where(
+			ant.Eq(&Avatars.UserID, id),
+			ant.Exists(
+				a.db.Users.Where(
+					ant.Eq(&Users.ID, id),
+					ant.Eq(&Users.Avatar, r.PathValue("name"))))).
 		Single(r.Context())
 	if errors.Is(err, ant.ErrNotFound) {
 		return errNotFound
@@ -971,23 +1012,29 @@ func (a *app) passkeyDelete(w http.ResponseWriter, r *http.Request) error {
 			last = true
 			return nil
 		}
-		deleted, err = own.Where(ant.Eq(&Credentials.ID, id)).Delete(ctx)
+		deleted, err = own.
+			Where(ant.Eq(&Credentials.ID, id)).
+			Delete(ctx)
 		return serr.Wrap(err)
 	})
 	switch {
 	case err != nil:
 		return err
 	case last:
-		return a.flash(w, r, pSettings, Flash{Kind: flashError,
-			Content: "You cannot delete your only passkey."})
+		return a.flash(w, r, pSettings, Flash{
+			Kind:    flashError,
+			Content: "You cannot delete your only passkey.",
+		})
 	case deleted == 0:
 		http.Redirect(w, r, pSettings, http.StatusSeeOther)
 		return nil
 	case id == credentialFrom(ctx):
 		// The session was bound to this passkey, so it is over.
 		sookie.Del(w, r, a.cookie("s", sessionMaxAge))
-		return a.flash(w, r, pSignIn, Flash{Kind: flashSuccess,
-			Content: "Passkey deleted. You are signed out on this device."})
+		return a.flash(w, r, pSignIn, Flash{
+			Kind:    flashSuccess,
+			Content: "Passkey deleted. You are signed out on this device.",
+		})
 	}
 	return a.flash(w, r, pSettings, Flash{Kind: flashSuccess, Content: "Passkey deleted."})
 }
@@ -1016,11 +1063,15 @@ func (a *app) settingsLink(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if full {
-		return a.flash(w, r, pSettings+"#devices", Flash{Kind: flashError,
-			Content: fmt.Sprintf("You can have at most %d pending links. Revoke one first.", maxPendingLinks)})
+		return a.flash(w, r, pSettings+"#devices", Flash{
+			Kind:    flashError,
+			Content: fmt.Sprintf("You can have at most %d pending links. Revoke one first.", maxPendingLinks),
+		})
 	}
-	return a.flash(w, r, pSettings+"#devices", Flash{Kind: flashSuccess,
-		Content: "Link created. Open it on the other device."})
+	return a.flash(w, r, pSettings+"#devices", Flash{
+		Kind:    flashSuccess,
+		Content: "Link created. Open it on the other device.",
+	})
 }
 
 func (a *app) settingsLinkRevoke(w http.ResponseWriter, r *http.Request) error {
@@ -1059,14 +1110,20 @@ func (a *app) invites(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store") // holds invite links
 	// Admins see every pending invite with its creator, others their own.
 	admin := allowed(user, accAdmin)
-	invs, err := a.db.Invites.Where(ant.IsNull(&Invites.UserID), a.inviteLive()).
+	invs, err := a.db.Invites.
+		Where(
+			ant.IsNull(&Invites.UserID),
+			a.inviteLive()).
 		When(admin, func(q *ant.Query[Invite]) *ant.Query[Invite] {
-			return q.Where(ant.IsNotNull(&Invites.CreatedBy)).IncludeOne(&Invites.Creator)
+			return q.
+				Where(ant.IsNotNull(&Invites.CreatedBy)).
+				IncludeOne(&Invites.Creator)
 		}).
 		When(!admin, func(q *ant.Query[Invite]) *ant.Query[Invite] {
 			return q.Where(ant.Eq(&Invites.CreatedBy, new(user.ID)))
 		}).
-		OrderByDesc(&Invites.ID).All(ctx)
+		OrderByDesc(&Invites.ID).
+		All(ctx)
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -1125,12 +1182,18 @@ func (a *app) invitesPost(w http.ResponseWriter, r *http.Request) error {
 	}
 	var refused string
 	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		forName := tx.Invites.Where(ant.Eq(&Invites.Username, username), ant.IsNull(&Invites.UserID))
-		_, err := forName.Where(ant.Not(a.inviteLive())).Delete(ctx)
+		forName := tx.Invites.Where(
+			ant.Eq(&Invites.Username, username),
+			ant.IsNull(&Invites.UserID))
+		_, err := forName.
+			Where(ant.Not(a.inviteLive())).
+			Delete(ctx)
 		if err != nil {
 			return serr.Wrap(err)
 		}
-		taken, err := tx.Users.Where(ant.Eq(&Users.Username, username)).Exists(ctx)
+		taken, err := tx.Users.
+			Where(ant.Eq(&Users.Username, username)).
+			Exists(ctx)
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -1166,8 +1229,10 @@ func (a *app) invitesPost(w http.ResponseWriter, r *http.Request) error {
 	if refused != "" {
 		return fail(refused)
 	}
-	return a.flash(w, r, pInvites, Flash{Kind: flashSuccess,
-		Content: "Invite created for " + username + ". Send them the link."})
+	return a.flash(w, r, pInvites, Flash{
+		Kind:    flashSuccess,
+		Content: "Invite created for " + username + ". Send them the link.",
+	})
 }
 
 func (a *app) invitesRevoke(w http.ResponseWriter, r *http.Request) error {
@@ -1178,8 +1243,11 @@ func (a *app) invitesRevoke(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// Admins may revoke any user's invite, never the bootstrap one.
-	n, err := a.db.Invites.Where(ant.Eq(&Invites.ID, id), ant.IsNull(&Invites.UserID),
-		ant.IsNotNull(&Invites.CreatedBy)).
+	n, err := a.db.Invites.
+		Where(
+			ant.Eq(&Invites.ID, id),
+			ant.IsNull(&Invites.UserID),
+			ant.IsNotNull(&Invites.CreatedBy)).
 		When(!allowed(user, accAdmin), func(q *ant.Query[Invite]) *ant.Query[Invite] {
 			return q.Where(ant.Eq(&Invites.CreatedBy, new(user.ID)))
 		}).
@@ -1340,13 +1408,18 @@ func (a *app) adminUserPerms(w http.ResponseWriter, r *http.Request) error {
 	permAdmin := r.FormValue("admin") != ""
 	back := adminUserPath(target.ID)
 	if target.ID == userFrom(ctx).ID && !permAdmin {
-		return a.flash(w, r, back, Flash{Kind: flashError,
-			Content: "You cannot remove your own admin permission."})
+		return a.flash(w, r, back, Flash{
+			Kind:    flashError,
+			Content: "You cannot remove your own admin permission.",
+		})
 	}
-	_, err = a.db.Users.Where(ant.Eq(&Users.ID, target.ID)).Update(ctx,
-		ant.Set(&Users.PermAdmin, permAdmin),
-		ant.Set(&Users.PermInvite, r.FormValue("invite") != ""),
-		ant.Set(&Users.PermGroup, r.FormValue("group") != ""))
+	_, err = a.db.Users.
+		Where(ant.Eq(&Users.ID, target.ID)).
+		Update(
+			ctx,
+			ant.Set(&Users.PermAdmin, permAdmin),
+			ant.Set(&Users.PermInvite, r.FormValue("invite") != ""),
+			ant.Set(&Users.PermGroup, r.FormValue("group") != ""))
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -1366,11 +1439,16 @@ func (a *app) adminUserPasskeyDelete(w http.ResponseWriter, r *http.Request) err
 	back := adminUserPath(target.ID)
 	admin := userFrom(ctx)
 	if target.ID == admin.ID {
-		return a.flash(w, r, back, Flash{Kind: flashError,
-			Content: "Manage your own passkeys in Settings."})
+		return a.flash(w, r, back, Flash{
+			Kind:    flashError,
+			Content: "Manage your own passkeys in Settings.",
+		})
 	}
-	n, err := a.db.Credentials.Where(ant.Eq(&Credentials.ID, id),
-		ant.Eq(&Credentials.UserID, target.ID), ant.Ne(&Credentials.UserID, admin.ID)).
+	n, err := a.db.Credentials.
+		Where(
+			ant.Eq(&Credentials.ID, id),
+			ant.Eq(&Credentials.UserID, target.ID),
+			ant.Ne(&Credentials.UserID, admin.ID)).
 		Delete(ctx)
 	if err != nil {
 		return serr.Wrap(err)
@@ -1395,8 +1473,10 @@ func (a *app) adminUserLink(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return a.flash(w, r, adminUserPath(target.ID)+"#recovery", Flash{Kind: flashSuccess,
-		Content: "Recovery link created. Send it to " + target.Username + "."})
+	return a.flash(w, r, adminUserPath(target.ID)+"#recovery", Flash{
+		Kind:    flashSuccess,
+		Content: "Recovery link created. Send it to " + target.Username + ".",
+	})
 }
 
 func (a *app) adminUserLinkRevoke(w http.ResponseWriter, r *http.Request) error {
@@ -1416,6 +1496,8 @@ func (a *app) adminUserLinkRevoke(w http.ResponseWriter, r *http.Request) error 
 	if !found {
 		return httpErr(http.StatusNotFound, "Not found.")
 	}
-	return a.flash(w, r, adminUserPath(target.ID)+"#recovery", Flash{Kind: flashSuccess,
-		Content: "Link revoked."})
+	return a.flash(w, r, adminUserPath(target.ID)+"#recovery", Flash{
+		Kind:    flashSuccess,
+		Content: "Link revoked.",
+	})
 }
