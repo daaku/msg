@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -146,10 +147,8 @@ func parseConfig(getenv func(string) string) (config, error) {
 	}
 	oneOf := func(key, def string, allowed ...string) string {
 		v := get(key, def)
-		for _, a := range allowed {
-			if v == a {
-				return v
-			}
+		if slices.Contains(allowed, v) {
+			return v
 		}
 		bad(key, v, fmt.Errorf("must be one of %s", strings.Join(allowed, ", ")))
 		return v
