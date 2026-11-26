@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -198,9 +199,7 @@ func (c *s3Client) do(ctx context.Context, op, method, key string, q url.Values,
 	if body != nil {
 		req.ContentLength = size
 	}
-	for k, vs := range hdr {
-		req.Header[k] = vs
-	}
+	maps.Copy(req.Header, hdr)
 	res, err := c.hc.Do(req)
 	if err != nil {
 		return nil, serr.Wrap(withoutURL(err))
