@@ -110,7 +110,8 @@ There is no generated code.
 ```sh
 go build ./...
 go test ./...
-./.hooks/pre-push        # tidy check, build, test. Must pass.
+./.hooks/pre-push        # tidy check, build, modernize lint, test. Must pass.
+go tool modernize -fix ./...   # apply the gopls modernize suggestions
 S3_ENDPOINT=fake DEV=1 go run .   # run locally, no external services needed
 ```
 

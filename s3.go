@@ -152,9 +152,7 @@ func (c *s3Client) presign(method, key string, q url.Values, at time.Time, expir
 	date := at.Format("20060102")
 	scope := date + "/" + c.region + "/s3/aws4_request"
 	params := url.Values{}
-	for k, vs := range q {
-		params[k] = vs
-	}
+	maps.Copy(params, q)
 	params.Set("X-Amz-Algorithm", s3Algorithm)
 	params.Set("X-Amz-Credential", c.accessKey+"/"+scope)
 	params.Set("X-Amz-Date", at.Format(s3TimeFormat))

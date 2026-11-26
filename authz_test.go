@@ -372,7 +372,7 @@ func TestAuthorisationMatrix(t *testing.T) {
 	run := func(name string, row matrixRow) {
 		t.Helper()
 		method, _, _ := strings.Cut(name, " ")
-		for r := rOut; r < roleCount; r++ {
+		for r := range roleCount {
 			req := row.req(r)
 			if u := m.users[r]; u != nil {
 				req.AddCookie(u.cookie)
