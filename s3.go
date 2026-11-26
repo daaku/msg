@@ -183,10 +183,7 @@ func (c *s3Client) presign(method, key string, q url.Values, at time.Time, expir
 // may let browsers cache a redirect to it for maxAge. A stable URL is what
 // lets the browser cache the object itself.
 func (c *s3Client) presignStable(key string, validity time.Duration) (u string, maxAge time.Duration) {
-	window := int64((validity / 2).Seconds())
-	if window < 1 {
-		window = 1
-	}
+	window := max(int64((validity / 2).Seconds()), 1)
 	at := time.Unix(c.now().Unix()/window*window, 0)
 	return c.presign(http.MethodGet, key, nil, at, validity), validity / 2
 }
