@@ -15,7 +15,7 @@ require (
 	github.com/descope/virtualwebauthn v1.0.5
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/joho/godotenv v1.5.1
-	github.com/skudra-go/ant v0.5.1
+	github.com/skudra-go/ant v0.6.0
 	golang.org/x/net v0.63.0
 	maragu.dev/gomponents v1.4.0
 	modernc.org/sqlite v1.63.0

@@ -76,8 +76,8 @@ github.com/shamaton/msgpack/v2 v2.4.1 h1:JtJ141QoQ3NqgPDsjq2v9VXlaON8SiQOwEaoNLE
 github.com/shamaton/msgpack/v2 v2.4.1/go.mod h1:6khjYnkx73f7VQU7wjcFS9DFjs+59naVWJv1TB7qdOI=
 github.com/shopspring/decimal v1.6.0 h1:DcTwjCj4tJPLuGZYsR9W0hyX9pQwMIkdo26Ig1T9xX4=
 github.com/shopspring/decimal v1.6.0/go.mod h1:gawqmDU56v4yIKSwfBSFip1HdCCXN8/+DMd9qYNcwME=
-github.com/skudra-go/ant v0.5.1 h1:YI5ecmSZkh1Xjazjw1EF29AHWn7UXHsKLccQ0pUW++M=
-github.com/skudra-go/ant v0.5.1/go.mod h1:1nmSRiUL4hIBO2clfGfoC5Pg/WVhd7SYHeMVIDlZKfY=
+github.com/skudra-go/ant v0.6.0 h1:tKS3W0k3rGKskxGw1jUDuSt6xNTQQwAYVSDLRPdAyPo=
+github.com/skudra-go/ant v0.6.0/go.mod h1:1nmSRiUL4hIBO2clfGfoC5Pg/WVhd7SYHeMVIDlZKfY=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tdewolff/parse/v2 v2.8.13 h1:si/8rLw5BZZTWCCiMm9A3f6x+RmqYfrkEeXCgpX5ick=
