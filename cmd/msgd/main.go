@@ -34,7 +34,7 @@ type eventMessage struct {
 	ID         int64     `json:"id"`
 	Sent       time.Time `json:"sent"`
 	Text       string    `json:"text"`
-	Attachment string    `json:"attachment"` // "image", "video", "file", or ""
+	Attachment string    `json:"attachment"` // "image", "video", "audio", "file", or ""
 	Mine       bool      `json:"mine"`
 	Chat       struct {
 		ID    int64  `json:"id"`
@@ -58,6 +58,8 @@ func describe(m eventMessage) string {
 		return "sent a photo"
 	case "video":
 		return "sent a video"
+	case "audio":
+		return "sent a voice message"
 	case "file":
 		return "sent a file"
 	}

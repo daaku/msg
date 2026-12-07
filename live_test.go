@@ -327,13 +327,17 @@ func TestEventsMessages(t *testing.T) {
 	ta.app.notifyChat(t.Context(), group.ID) // as the upload's afterMessage does
 	m = bobMsgs.message()
 	ensure.True(t, m.ID == pic.ID && m.Attachment == "image" && m.Chat.Name == "Crew", m)
+	voice := ta.mediaMessage(alice, group, kindAudio)
+	ta.app.notifyChat(t.Context(), group.ID)
+	m = bobMsgs.message()
+	ensure.True(t, m.ID == voice.ID && m.Attachment == "audio", m)
 
 	// a reconnect replays what it missed, and only what it may see
 	bobMsgs.cancel()
 	bobMsgs.closed()
 	missed := []Message{ta.newMessage(group, alice, "one"), ta.newMessage(dm, alice, "two")}
 	ta.newMessage(ta.newChat(carol, "Elsewhere", carol), carol, "not for bob")
-	again := ta.stream(srv, bob, "?messages=1", withHeader("Last-Event-ID", idStr(pic.ID)))
+	again := ta.stream(srv, bob, "?messages=1", withHeader("Last-Event-ID", idStr(voice.ID)))
 	for _, want := range missed {
 		ensure.DeepEqual(t, again.message().ID, want.ID)
 	}

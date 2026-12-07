@@ -592,6 +592,9 @@ func TestSend(t *testing.T) {
 	ensure.StringContains(t, body, `<form id="composer" method="post" action="`+send+`" data-morph>`)
 	ensure.StringContains(t, body, `id="composer-body" name="body" rows="1" required maxlength="8000"`)
 	ensure.StringContains(t, body, `id="composer-send"`)
+	ensure.StringContains(t, body, `<button id="composer-mic" class="btn icon-btn" type="button" `+
+		`aria-label="Record a voice message" data-record="`)
+	ensure.StringContains(t, body, `id="recorder-send"`)
 }
 
 func TestComposerAttach(t *testing.T) {

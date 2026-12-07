@@ -54,6 +54,7 @@ type probed struct {
 		Width     int    `json:"width"`
 		Height    int    `json:"height"`
 		PixFmt    string `json:"pix_fmt"`
+		Channels  int    `json:"channels"`
 	} `json:"streams"`
 	Format struct {
 		Duration string            `json:"duration"`
@@ -242,4 +243,134 @@ func TestVideoConversionCancelledOnShutdown(t *testing.T) {
 	ta.app.beforeConvert = nil
 	ta.runMedia()
 	ensure.DeepEqual(t, ta.file(id).Status, statusReady)
+}
+
+// voice messages
+
+// uploadVoice uploads data as the composer's microphone button does.
+func (ta *testApp) uploadVoice(user *testUser, chat Chat, name string, data []byte) int64 {
+	ta.t.Helper()
+	w := ta.apiPost(pUploadInit, uploadInitIn{Chat: chat.ID, Name: name, Size: int64(len(data)), Voice: true},
+		ta.as(user))
+	ensure.DeepEqual(ta.t, w.Code, http.StatusOK, w.Body.String())
+	out := decodeJSON[uploadInitOut](ta.t, w)
+	ta.uploadParts(out.URLs, data)
+	w = ta.apiPost(pUploadComplete, uploadFileIn{File: out.File}, ta.as(user))
+	ensure.DeepEqual(ta.t, w.Code, http.StatusOK, w.Body.String())
+	return out.File
+}
+
+// recording is two seconds of tone in a container a browser records into,
+// with the metadata a recording should not keep.
+func recording(t *testing.T, name string, codec ...string) []byte {
+	return ffmpegFixture(t, name, append([]string{
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=2:sample_rate=44100", "-ac", "2",
+		"-metadata", "title=secret"}, codec...)...)
+}
+
+func TestVoiceConversion(t *testing.T) {
+	ta, alice, _ := videoSetup(t)
+	bob := ta.newUser("bob")
+	chat := ta.newChat(alice, "Voices", bob)
+	for _, c := range []struct {
+		browser, name string
+		in            []byte
+	}{
+		{"chrome", "Voice message.webm", recording(t, "in.webm", "-c:a", "libopus")},
+		{"firefox", "Voice message.ogg", recording(t, "in.ogg", "-c:a", "libopus")},
+		{"safari", "Voice message.m4a", recording(t, "in.m4a", "-c:a", "aac")},
+		{"safari mp4 brand", "Voice message.m4a", recording(t, "in.mp4", "-c:a", "aac")},
+	} {
+		id := ta.uploadVoice(alice, chat, c.name, c.in)
+		f := ta.file(id)
+		ensure.DeepEqual(t, f.Kind, kindAudio, c.browser)
+		ensure.DeepEqual(t, f.Status, statusPending, c.browser)
+
+		// until it is converted the player is there, disabled
+		page := ta.get(chatPath(chat.ID), ta.as(bob)).Body.String()
+		ensure.StringContains(t, page, `<div id="v`+idStr(id)+`" class="voice"><button id="v`+idStr(id)+
+			`-play" class="voice-play" type="button" aria-label="Play" disabled`)
+		ensure.StringContains(t, page, "Processing…")
+
+		ta.runMedia()
+		f = ta.file(id)
+		ensure.DeepEqual(t, f.Status, statusReady, c.browser)
+		ensure.DeepEqual(t, f.ConvType, "audio/mp4", c.browser)
+		ensure.DeepEqual(t, f.Duration, int64(2), c.browser)
+		ensure.DeepEqual(t, []int64{f.Width, f.Height, f.PosterSize}, []int64{0, 0, 0}, c.browser)
+
+		out := ta.object(fileKey(f, "converted"))
+		ensure.DeepEqual(t, f.ConvSize, int64(len(out)))
+		p := probe(t, out)
+		ensure.DeepEqual(t, p.codecs(), map[string]string{"audio": "opus"}, c.browser)
+		ensure.DeepEqual(t, p.Streams[0].Channels, 1, c.browser)
+		_, hasTitle := p.Format.Tags["title"]
+		ensure.False(t, hasTitle, "metadata is removed")
+		// 24 kbps for two seconds, with room for the container
+		ensure.True(t, len(out) < 12<<10, c.browser, len(out))
+
+		page = ta.get(chatPath(chat.ID), ta.as(bob)).Body.String()
+		ensure.StringContains(t, page, `<div id="v`+idStr(id)+`" class="voice" data-voice="/f/`+idStr(id)+
+			`/c" data-duration="2"><button id="v`+idStr(id)+`-play" class="voice-play" type="button" aria-label="Play" data-voice-play="">`)
+		ensure.StringContains(t, page, `<span id="v`+idStr(id)+`-time" class="voice-time">0:02</span>`)
+		ensure.StringContains(t, page, `data-voice-speed="">1×</button>`)
+		ensure.StringContains(t, ta.get(pHome, ta.as(bob)).Body.String(), "alice: 🎤 Voice message")
+		ensure.DeepEqual(t, ta.get(filePath(id, "c"), ta.as(bob)).Code, http.StatusFound)
+	}
+}
+
+func TestVoiceKeepsOnlyTheSound(t *testing.T) {
+	ta, alice, chat := videoSetup(t)
+	// a video claimed to be a voice message: only its sound is kept
+	id := ta.uploadVoice(alice, chat, "Voice message.webm", ffmpegFixture(t, "in.webm",
+		"-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10:duration=1",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+		"-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus"))
+	ensure.DeepEqual(t, ta.file(id).Kind, kindAudio)
+	ta.runMedia()
+	f := ta.file(id)
+	ensure.DeepEqual(t, f.Status, statusReady)
+	ensure.DeepEqual(t, probe(t, ta.object(fileKey(f, "converted"))).codecs(), map[string]string{"audio": "opus"})
+
+	// a recording with no sound fails, and is offered as a download
+	silent := ta.uploadVoice(alice, chat, "Voice message.webm", ffmpegFixture(t, "in.webm",
+		"-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10:duration=1",
+		"-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8"))
+	ta.runMedia()
+	ensure.DeepEqual(t, ta.file(silent).Status, statusFailed)
+	page := ta.get(chatPath(chat.ID), ta.as(alice)).Body.String()
+	ensure.StringContains(t, page, `href="/f/`+idStr(silent)+`/o" download="Voice message.webm"`)
+
+	// the same recording uploaded as a file is a video, as before
+	other := ta.upload(alice, chat, "clip.webm", recording(t, "in.webm", "-c:a", "libopus"))
+	ensure.DeepEqual(t, ta.file(other).Kind, kindVideo)
+}
+
+func TestVoiceInputSafety(t *testing.T) {
+	ta, alice, chat := videoSetup(t)
+	ctx := t.Context()
+	evil := []byte("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n/etc/passwd\n#EXT-X-ENDLIST\n")
+
+	// a playlist claimed to be a voice message is just a file
+	id := ta.uploadVoice(alice, chat, "evil.webm", evil)
+	ensure.DeepEqual(t, ta.file(id).Kind, kindOther)
+
+	// even forced through the converter it is refused by the pinned demuxer
+	dir := t.TempDir()
+	ensure.Nil(t, os.WriteFile(filepath.Join(dir, "in"), evil, 0o600))
+	for _, format := range []string{"mov", "matroska", "ogg"} {
+		_, err := ta.app.convertAudio(ctx, dir, format)
+		ensure.True(t, isPermanent(err), format)
+	}
+	for _, format := range []string{"hls", "concat", "lavfi", "", "wav"} {
+		_, err := ta.app.convertAudio(ctx, dir, format)
+		ensure.StringContains(t, err.Error(), "unsupported audio format", format)
+	}
+	args := audioArgs("ogg")
+	for i, a := range args {
+		if a == "-i" {
+			ensure.DeepEqual(t, args[i-2:i+2], []string{"-f", "ogg", "-i", "in"})
+		}
+	}
+	ensure.DeepEqual(t, args[0], "-nostdin")
 }

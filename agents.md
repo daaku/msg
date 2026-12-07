@@ -43,8 +43,8 @@ read all of it before starting any task.
   because it is long.
 - Not in scope, do not build: replies or threads, mentions, markdown or rich
   text, search, display names, unread counters, mute, edit or
-  delete history, user deletion, rate limiting, audio messages, paste or drag
-  and drop upload.
+  delete history, user deletion, rate limiting, paste or drag and drop
+  upload. Voice messages are in scope; other audio files are plain files.
 - Everything personal to a user (profile picture, passkeys, add passkey
   links, notifications, stats, sign out) lives on the single `/settings` page. Do not add another
   personal page.
@@ -199,8 +199,8 @@ generated on first start and stored in the `config` table.
 - A schema change is a new `db/NNN_name.sql` file. Never edit a migration that
   has been committed in an earlier task.
 - Status columns are plain text. `files.status`: `uploading`, `pending`,
-  `processing`, `ready`, `failed`. `files.kind`: `image`, `video`, `other`,
-  `preview`. `previews.status`: `pending`, `ready`, `failed`.
+  `processing`, `ready`, `failed`. `files.kind`: `image`, `video`, `audio`,
+  `other`, `preview`. `audio` is a voice message only. `previews.status`: `pending`, `ready`, `failed`.
 
 ### Authentication and permissions
 
@@ -280,8 +280,16 @@ generated on first start and stored in the `config` table.
   as object metadata when the object is created.
 - Presigned GET URLs are quantised in time so the same object gives the same
   URL for a long window. This is what lets the browser cache work.
-- The original is always kept. Images and videos are converted by a background
-  worker and the converted object is what the chat shows.
+- The original is always kept. Images, videos and voice messages are converted
+  by a background worker and the converted object is what the chat shows.
+- A voice message is an upload whose `/upload/init` says `voice: true`. While
+  it uploads, `files.kind` is `audio` only to carry that claim; `mediaKind`
+  then accepts it only for a container recordings come in (WebM, Ogg, MP4),
+  and anything else is treated as what its bytes say. The converter keeps the
+  first audio track and nothing else and writes Opus, mono, 24 kbps, in MP4
+  (`audio/mp4`): the most efficient codec for speech, played by browsers,
+  Android and Wear OS, and iOS 17 and later. A voice message is never part of
+  an album.
 - "Bytes downloaded" is counted in `/f/`: each redirect adds the size of that
   variant. It is an estimate, because the bytes themselves never pass through
   this server.
@@ -350,6 +358,13 @@ event handler attributes (the CSP forbids them).
 11. Dropping a `#m{id}` fragment from a chat's URL with `history.replaceState`
     once the reader scrolls away from it or sends a message.
 12. On the media page, scrolling the thumbnail strip to the shown item.
+13. Recording a voice message (`MediaRecorder`) from the composer's microphone
+    button: hold to record, slide up to lock, slide sideways or Escape to
+    delete, then upload it through the queue of item 6.
+14. Playing voice messages through one `Audio` element outside `#app`, with
+    the speed (1, 1.25, 1.5, 2) kept in `localStorage`, and going on to the
+    next message while it is a voice message too. `syncVoice()` marks the
+    players after every refresh.
 
 `assets/sw.js` handles `push` and `notificationclick` only. It does no
 caching and has no `fetch` handler. On activate it deletes any caches left by

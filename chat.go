@@ -248,7 +248,7 @@ type eventMessage struct {
 	ID         int64     `json:"id"`
 	Sent       time.Time `json:"sent"`
 	Text       string    `json:"text"`
-	Attachment string    `json:"attachment,omitempty"` // "image", "video" or "file"
+	Attachment string    `json:"attachment,omitempty"` // "image", "video", "audio" or "file"
 	Mine       bool      `json:"mine"`                 // sent by the stream's user
 	Chat       eventChat `json:"chat"`
 	Sender     eventUser `json:"sender"`
@@ -284,7 +284,7 @@ func newEventMessage(m *Message, viewerID int64) eventMessage {
 		e.Sender.Image = avatarPath(m.User.ID, m.User.Avatar)
 	}
 	if f := m.File; f != nil {
-		e.Attachment = map[fileKind]string{kindImage: "image", kindVideo: "video"}[f.Kind]
+		e.Attachment = map[fileKind]string{kindImage: "image", kindVideo: "video", kindAudio: "audio"}[f.Kind]
 		if e.Attachment == "" {
 			e.Attachment = "file"
 		}
@@ -871,7 +871,8 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) error {
 				h.MaxLength(strconv.Itoa(maxMessageBody)), h.Placeholder("Message"),
 				h.AutoComplete("off"), h.Aria("label", "Message")),
 			h.Button(h.ID("composer-send"), h.Class("btn icon-btn"), h.Type("submit"),
-				h.Aria("label", "Send"), icon("send")))
+				h.Aria("label", "Send"), icon("send")),
+			recorder(v.Chat.ID))
 	} else {
 		composer = h.P(h.ID("composer-note"), h.Class("composer-note"),
 			g.Text("You are viewing this group as an admin. "),
@@ -884,6 +885,34 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) error {
 			h.Div(h.ID("messages"), g.If(!v.Chat.IsDM, h.Class("group")), earlier, a.messageNodes(v, rows, viewerLoc(r)))),
 		composer,
 	})
+}
+
+// recorder is the voice message part of the composer. main.js shows the
+// microphone button only where the browser can record (the can-record class
+// on <html>), and then only while the message field is empty. Holding it
+// records and letting go sends; sliding up locks the recording so it goes
+// on hands free, sliding sideways throws it away. The states are classes on
+// <html> (recording, recording-locked, record-hint), which the morph never
+// touches.
+func recorder(chatID int64) g.Node {
+	return g.Group{
+		h.Div(h.ID("recorder"), h.Class("recorder"),
+			h.Button(h.ID("recorder-cancel"), h.Class("btn ghost icon-btn"), h.Type("button"),
+				h.Aria("label", "Delete recording"), h.Data("record-cancel", ""), icon("trash")),
+			h.Span(h.Class("recorder-dot"), h.Aria("hidden", "true")),
+			h.Span(h.ID("recorder-time"), h.Class("recorder-time"), h.Role("timer"), g.Text("0:00")),
+			h.Span(h.ID("recorder-slide"), h.Class("recorder-slide"), icon("left"), g.Text("Slide to cancel")),
+			h.Button(h.ID("recorder-send"), h.Class("btn icon-btn"), h.Type("button"),
+				h.Aria("label", "Send voice message"), h.Data("record-send", ""), icon("send"))),
+		h.Div(h.ID("recorder-mic"), h.Class("recorder-mic"),
+			h.Span(h.ID("recorder-lock"), h.Class("recorder-lock"), h.Aria("hidden", "true"),
+				icon("lock"), icon("up")),
+			h.Span(h.ID("recorder-hint"), h.Class("recorder-hint"), h.Role("status"),
+				g.Text("Hold to record, release to send")),
+			h.Button(h.ID("composer-mic"), h.Class("btn icon-btn"), h.Type("button"),
+				h.Aria("label", "Record a voice message"), h.Data("record", strconv.FormatInt(chatID, 10)),
+				icon("mic"))),
+	}
 }
 
 // pageSize parses the n query parameter: how many of the newest messages to

@@ -1589,6 +1589,139 @@ video.media {
   background-color: #000000;
 }
 
+/* voice messages: main.js marks the one playing (playing) and sets how much
+   of it has played (--played on the slider) */
+.voice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  width: 17rem;
+  max-width: 100%;
+  margin-block: 0.15rem;
+
+  --voice-track: color-mix(in oklab, var(--color-text) 18%, var(--bubble));
+  --voice-fill: var(--color-accent);
+}
+
+.msg.mine .voice {
+  --voice-fill: color-mix(in oklab, var(--color-on-mine) 75%, var(--color-mine));
+}
+
+.voice-play {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 50%;
+  background-color: var(--voice-fill);
+  color: var(--bubble);
+  cursor: pointer;
+  touch-action: manipulation;
+
+  & .icon {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  & .icon-pause,
+  .voice.playing & .icon-play {
+    display: none;
+  }
+
+  .voice.playing & .icon-pause {
+    display: block;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+/* The slider is drawn by hand: a track filled up to --played, and a dot. */
+input.voice-seek {
+  flex: 1;
+  min-width: 3rem;
+  min-height: var(--touch);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+
+  --track: linear-gradient(to right, var(--voice-fill) var(--played, 0%), var(--voice-track) 0);
+
+  &::-webkit-slider-runnable-track {
+    height: 0.25rem;
+    border-radius: 999px;
+    background: var(--track);
+  }
+
+  &::-moz-range-track {
+    height: 0.25rem;
+    border-radius: 999px;
+    background: var(--track);
+  }
+
+  &::-webkit-slider-thumb {
+    appearance: none;
+    width: 0.875rem;
+    height: 0.875rem;
+    margin-top: -0.3125rem;
+    border: 0;
+    border-radius: 50%;
+    background-color: var(--voice-fill);
+  }
+
+  &::-moz-range-thumb {
+    width: 0.875rem;
+    height: 0.875rem;
+    border: 0;
+    border-radius: 50%;
+    background-color: var(--voice-fill);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+}
+
+.voice-time {
+  flex: none;
+  min-width: 2.75em;
+  color: var(--color-text-muted);
+  font-size: var(--step--2);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.voice:not([data-voice]) .voice-time {
+  min-width: 0;
+}
+
+.voice-speed {
+  flex: none;
+  min-width: 3.25em;
+  padding: 0.2rem 0.4rem;
+  border: 0;
+  border-radius: 999px;
+  background-color: color-mix(in oklab, var(--color-text) 10%, var(--bubble));
+  color: inherit;
+  font-size: var(--step--2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  &:disabled {
+    display: none;
+  }
+}
+
 /* link previews */
 .preview {
   clear: both;
@@ -1689,6 +1822,182 @@ video.media {
   color: var(--color-text-muted);
   font-size: var(--step--1);
   text-align: center;
+}
+
+/* recording a voice message. main.js puts can-record on <html> where the
+   browser can record, recording while it does, recording-locked once the
+   recording goes on by itself and record-hint after a tap too short to
+   record. It sets --record-x and --record-y as the finger slides. The
+   microphone takes the place of the send button while there is no text. */
+#recorder,
+.recorder-mic,
+.recorder-lock,
+.recorder-hint {
+  display: none;
+}
+
+.can-record #composer:where(:has(#composer-body:placeholder-shown)) {
+  #composer-send {
+    display: none;
+  }
+
+  .recorder-mic {
+    display: block;
+  }
+}
+
+.recording #composer {
+  #composer-attach,
+  #composer-body,
+  #composer-send {
+    display: none;
+  }
+
+  #recorder,
+  .recorder-mic {
+    display: flex;
+  }
+}
+
+.recorder-mic {
+  position: relative;
+  flex: none;
+}
+
+#composer-mic {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+
+  .recording & {
+    --btn-bg: var(--color-danger);
+    --btn-fg: var(--color-surface);
+    translate: var(--record-x, 0) var(--record-y, 0);
+    scale: 1.35;
+    transition: scale var(--ease);
+  }
+}
+
+#recorder {
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: var(--touch);
+  min-width: 0;
+  padding-inline-start: var(--space-xs);
+  overflow: hidden;
+
+  #recorder-cancel,
+  #recorder-send {
+    display: none;
+  }
+}
+
+.recorder-dot {
+  flex: none;
+  width: 0.625rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background-color: var(--color-danger);
+  animation: recorder-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes recorder-pulse {
+  to {
+    opacity: 0.2;
+  }
+}
+
+.recorder-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.recorder-slide {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  color: var(--color-text-muted);
+  font-size: var(--step--1);
+  white-space: nowrap;
+  translate: calc(var(--record-x, 0px) / 2) 0;
+}
+
+/* Above the held button: slide up to lock. It follows the finger a little. */
+.recorder-lock {
+  position: absolute;
+  inset-block-end: calc(100% + var(--space-s));
+  inset-inline-start: 50%;
+  width: max-content;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.75rem 0.625rem;
+  border-radius: 999px;
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow);
+  color: var(--color-text-muted);
+  translate: -50% calc(var(--record-y, 0px) / 2);
+
+  & .icon {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  & .icon-up {
+    animation: recorder-up 0.8s ease-in-out infinite alternate;
+  }
+
+  .recording:not(.recording-locked) & {
+    display: flex;
+  }
+}
+
+@keyframes recorder-up {
+  to {
+    translate: 0 -0.2rem;
+  }
+}
+
+.recorder-hint {
+  position: absolute;
+  inset-block-end: calc(100% + var(--space-2xs));
+  inset-inline-end: 0;
+  padding: var(--space-3xs) var(--space-xs);
+  border-radius: var(--radius);
+  background-color: var(--color-text);
+  color: var(--color-surface);
+  font-size: var(--step--1);
+  white-space: nowrap;
+  box-shadow: var(--shadow);
+
+  .record-hint & {
+    display: block;
+  }
+}
+
+/* locked: the finger is free, so delete and send are buttons */
+.recording-locked #composer {
+  .recorder-mic,
+  .recorder-slide {
+    display: none;
+  }
+
+  #recorder {
+    padding-inline-start: 0;
+
+    #recorder-cancel,
+    #recorder-send {
+      display: inline-flex;
+    }
+
+    #recorder-send {
+      margin-inline-start: auto;
+    }
+  }
 }
 
 /* uploads: the ring reads --upload (0 to 100) and the uploading class from

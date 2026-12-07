@@ -60,6 +60,7 @@ type (
 const (
 	kindImage   fileKind = "image"
 	kindVideo   fileKind = "video"
+	kindAudio   fileKind = "audio" // a voice message
 	kindOther   fileKind = "other"
 	kindPreview fileKind = "preview"
 
@@ -110,6 +111,33 @@ func sniffMedia(head []byte) (kind fileKind, format string) {
 	return kindOther, ""
 }
 
+// audioInputs are the only demuxers ffmpeg is told to use for a voice
+// message: what MediaRecorder writes in Chrome (WebM), Firefox (Ogg) and
+// Safari (MP4). As with video, ffmpeg never picks one itself.
+var audioInputs = map[string]bool{"matroska": true, "ogg": true, "mov": true}
+
+// mediaKind is sniffMedia for an upload that may be a voice message. voice
+// is the composer's claim that the file is a recording from its microphone
+// button. The claim only chooses the conversion: the bytes must still be a
+// container a recording comes in, and the converter keeps nothing but the
+// first audio track. Anything else is treated as what its bytes say.
+func mediaKind(head []byte, voice bool) (kind fileKind, format string) {
+	kind, format = sniffMedia(head)
+	if !voice {
+		return kind, format
+	}
+	switch {
+	case len(head) >= 4 && string(head[:4]) == "OggS":
+		format = "ogg"
+	case len(head) >= 8 && string(head[4:8]) == "ftyp":
+		format = "mov" // an M4A brand is kindOther to sniffMedia
+	}
+	if audioInputs[format] {
+		return kindAudio, format
+	}
+	return kind, format
+}
+
 // cleanFileName keeps the base name, drops control characters and cuts the
 // result to maxFileName bytes on a rune boundary.
 func cleanFileName(name string) string {
@@ -140,6 +168,8 @@ func fileSnippet(kind fileKind, name string) string {
 		return "📷 Photo"
 	case kindVideo:
 		return "🎬 Video"
+	case kindAudio:
+		return "🎤 Voice message"
 	}
 	return "📎 " + name
 }
@@ -194,9 +224,10 @@ func (a *app) lockFile(id int64) (unlock func()) {
 }
 
 type uploadInitIn struct {
-	Chat int64  `json:"chat"`
-	Name string `json:"name"`
-	Size int64  `json:"size"`
+	Chat  int64  `json:"chat"`
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	Voice bool   `json:"voice"` // recorded with the composer's microphone button
 }
 
 type uploadInitOut struct {
@@ -236,10 +267,16 @@ func (a *app) uploadInit(r *http.Request, in uploadInitIn) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Until the upload is complete, kind only remembers the voice claim for
+	// mediaKind.
+	kind := kindOther
+	if in.Voice {
+		kind = kindAudio
+	}
 	file := &File{
 		ChatID:   chat.ID,
 		UserID:   user.ID,
-		Kind:     kindOther,
+		Kind:     kind,
 		Status:   statusUploading,
 		Name:     name,
 		S3Prefix: prefix,
@@ -335,9 +372,9 @@ func (a *app) uploadComplete(r *http.Request, in uploadFileIn) (any, error) {
 	if err != nil {
 		return nil, serr.Wrap(err)
 	}
-	kind, _ := sniffMedia(head)
+	kind, _ := mediaKind(head, file.Kind == kindAudio)
 	status := statusReady
-	if kind == kindImage || kind == kindVideo {
+	if converts(kind) {
 		status = statusPending
 	}
 
@@ -478,7 +515,11 @@ func loadMessages(ctx context.Context, q *ant.Query[Message]) ([]*Message, error
 	return ms, serr.Wrap(err)
 }
 
-// fileNode renders the attachment of a message.
+// converts reports whether files of a kind are converted by the worker.
+func converts(kind fileKind) bool {
+	return kind == kindImage || kind == kindVideo || kind == kindAudio
+}
+
 // isMedia reports whether fileNode shows the file itself: a picture or a
 // video that has been converted.
 func isMedia(f File) bool {
@@ -682,12 +723,15 @@ func (a *app) chatMedia(w http.ResponseWriter, r *http.Request) error {
 		h.Nav(h.ID("gallery-strip"), h.Class("gallery-strip"), h.Aria("label", "All pictures and videos"), thumbs)))
 }
 
+// fileNode renders the attachment of a message.
 func fileNode(f File) g.Node {
-	converts := f.Kind == kindImage || f.Kind == kindVideo
 	bw, bh := mediaBox(f.Width, f.Height)
 	width, height := h.Width(strconv.FormatInt(bw, 10)), h.Height(strconv.FormatInt(bh, 10))
+	pending := f.Status == statusPending || f.Status == statusProcessing
 	switch {
-	case converts && (f.Status == statusPending || f.Status == statusProcessing):
+	case f.Kind == kindAudio && (pending || f.Status == statusReady):
+		return voiceNode(f)
+	case converts(f.Kind) && pending:
 		return h.Div(h.Class("file-processing"),
 			h.Span(h.Class("file-name"), g.Text(f.Name)),
 			h.Span(h.Class("file-note"), g.Text("Processing…")))
@@ -705,6 +749,40 @@ func fileNode(f File) g.Node {
 			h.Src(filePath(f.ID, "c")))
 	}
 	return fileDownload(f)
+}
+
+// voiceNode is the player of a voice message. main.js plays every voice
+// message through one audio element of its own, outside #app, so a morph
+// never touches what is playing and iOS lets playback move on to the next
+// message. This markup only carries what to play and the controls; main.js
+// marks the one playing after every refresh. Until the recording is
+// converted the controls are disabled.
+func voiceNode(f File) g.Node {
+	id := fmt.Sprintf("v%d", f.ID)
+	ready := f.Status == statusReady
+	dur := strconv.FormatInt(f.Duration, 10)
+	label := "Processing…"
+	if ready {
+		label = fmtDuration(f.Duration)
+	}
+	off := g.If(!ready, h.Disabled())
+	return h.Div(h.ID(id), h.Class("voice"),
+		g.If(ready, g.Group{h.Data("voice", filePath(f.ID, "c")), h.Data("duration", dur)}),
+		h.Button(h.ID(id+"-play"), h.Class("voice-play"), h.Type("button"), h.Aria("label", "Play"),
+			off, h.Data("voice-play", ""), icon("play"), icon("pause")),
+		h.Input(h.ID(id+"-seek"), h.Class("voice-seek"), h.Type("range"), h.Min("0"), h.Max("1000"),
+			h.Value("0"), h.Aria("label", "Position"), off, h.Data("voice-seek", "")),
+		h.Span(h.ID(id+"-time"), h.Class("voice-time"), g.Text(label)),
+		h.Button(h.ID(id+"-speed"), h.Class("voice-speed"), h.Type("button"),
+			h.Aria("label", "Playback speed"), off, h.Data("voice-speed", ""), g.Text("1×")))
+}
+
+// fmtDuration formats seconds as m:ss, or h:mm:ss from an hour.
+func fmtDuration(s int64) string {
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
 // fileDownload is a link to the original: for other files, and for media
@@ -851,7 +929,7 @@ type mediaResult struct {
 	outputs  []mediaOutput
 	width    int
 	height   int
-	duration int // seconds, video only
+	duration int // seconds, video and audio only
 }
 
 var imageTypes = map[string]string{
@@ -1004,6 +1082,55 @@ func (a *app) convertVideo(ctx context.Context, dir, inFormat string) (mediaResu
 	}, nil
 }
 
+// audioArgs is the ffmpeg command line that converts dir/in, a recording,
+// to out.m4a: Opus, the most efficient codec for speech, mono at 24 kbps
+// tuned for voice, in an MP4 container. Browsers, Android (and so Wear OS)
+// and iOS 17 and later all play Opus in MP4; WebM is out because older
+// Safari plays it only partly, and Ogg because Safari does not at all.
+func audioArgs(inFormat string) []string {
+	return []string{
+		"-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+		"-f", inFormat, "-i", "in",
+		"-map", "0:a:0", "-vn", "-sn", "-dn", // the first audio track and nothing else
+		"-c:a", "libopus", "-b:a", "24k", "-application", "voip",
+		"-ac", "1", "-ar", "48000",
+		"-map_metadata", "-1",
+		"-movflags", "+faststart",
+		"-f", "mp4", "out.m4a",
+	}
+}
+
+func (a *app) convertAudio(ctx context.Context, dir, inFormat string) (mediaResult, error) {
+	if !audioInputs[inFormat] {
+		return mediaResult{}, permanent("unsupported audio format %q", inFormat)
+	}
+	if _, err := a.exec(ctx, dir, ffmpegTimeout, "ffmpeg", audioArgs(inFormat)...); err != nil {
+		return mediaResult{}, err
+	}
+	// Probe our own output, not the user's file.
+	out, err := a.exec(ctx, dir, time.Minute, "ffprobe", "-v", "error", "-f", "mov",
+		"-show_entries", "format=duration", "-of", "json", "out.m4a")
+	if err != nil {
+		return mediaResult{}, err
+	}
+	var probe struct {
+		Format struct {
+			Duration string `json:"duration"`
+		} `json:"format"`
+	}
+	if err := json.Unmarshal(out, &probe); err != nil {
+		return mediaResult{}, permanent("unreadable audio details %q", out)
+	}
+	seconds, err := strconv.ParseFloat(probe.Format.Duration, 64)
+	if err != nil || seconds <= 0 {
+		return mediaResult{}, permanent("unreadable audio duration %q", out)
+	}
+	return mediaResult{
+		outputs:  []mediaOutput{{"converted", filepath.Join(dir, "out.m4a"), "audio/mp4"}},
+		duration: max(int(seconds+0.5), 1),
+	}, nil
+}
+
 func (a *app) tmpDir() string { return filepath.Join(a.cfg.StateDir, "tmp") }
 
 // processFile converts one claimed file and stores the results.
@@ -1044,7 +1171,7 @@ func (a *app) processFile(ctx context.Context, f File) error {
 	}
 	n, _ := io.ReadFull(file, head)
 	file.Close()
-	kind, format := sniffMedia(head[:n])
+	kind, format := mediaKind(head[:n], f.Kind == kindAudio)
 	if kind != f.Kind {
 		return permanent("file %d is %s, not %s", f.ID, kind, f.Kind)
 	}
@@ -1053,9 +1180,12 @@ func (a *app) processFile(ctx context.Context, f File) error {
 		a.beforeConvert(f)
 	}
 	var res mediaResult
-	if kind == kindImage {
+	switch kind {
+	case kindImage:
 		res, err = a.convertImage(ctx, dir, format)
-	} else {
+	case kindAudio:
+		res, err = a.convertAudio(ctx, dir, format)
+	default:
 		res, err = a.convertVideo(ctx, dir, format)
 	}
 	if err != nil {
@@ -1130,7 +1260,7 @@ func (a *app) mediaOnce(ctx context.Context) bool {
 	claimed, err := a.db.Files.
 		Where(
 			ant.Eq(&Files.Status, statusPending),
-			ant.In(&Files.Kind, kindImage, kindVideo)).
+			ant.In(&Files.Kind, kindImage, kindVideo, kindAudio)).
 		OrderBy(&Files.ID).
 		Limit(1).
 		UpdateReturning(

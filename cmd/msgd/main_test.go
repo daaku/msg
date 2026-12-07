@@ -38,6 +38,7 @@ func TestDescribe(t *testing.T) {
 		{eventMessage{Text: "ftp://x.example"}, "ftp://x.example"},
 		{eventMessage{Attachment: "image"}, "sent a photo"},
 		{eventMessage{Attachment: "video"}, "sent a video"},
+		{eventMessage{Attachment: "audio"}, "sent a voice message"},
 		{eventMessage{Attachment: "file"}, "sent a file"},
 	} {
 		if got := describe(c.m); got != c.want {

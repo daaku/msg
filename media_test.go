@@ -135,6 +135,43 @@ func TestSniffMedia(t *testing.T) {
 	}
 }
 
+func TestMediaKind(t *testing.T) {
+	ftyp := func(brand string) []byte { return []byte("\x00\x00\x00\x18ftyp" + brand + "\x00\x00\x00\x00") }
+	webm := []byte("\x1a\x45\xdf\xa3\x01\x00\x00")
+	ogg := []byte("OggS\x00\x02\x00\x00")
+	jpeg := []byte("\xff\xd8\xff\xe0")
+	for _, c := range []struct {
+		name   string
+		head   []byte
+		voice  bool
+		kind   fileKind
+		format string
+	}{
+		{"webm recording", webm, true, kindAudio, "matroska"},
+		{"ogg recording", ogg, true, kindAudio, "ogg"},
+		{"mp4 recording", ftyp("isom"), true, kindAudio, "mov"},
+		{"m4a recording", ftyp("M4A "), true, kindAudio, "mov"},
+		// the claim does not turn anything else into a voice message
+		{"picture claimed as voice", jpeg, true, kindImage, "jpeg"},
+		{"pdf claimed as voice", []byte("%PDF-1.7"), true, kindOther, ""},
+		{"empty claimed as voice", nil, true, kindOther, ""},
+		// without the claim nothing changes
+		{"webm file", webm, false, kindVideo, "matroska"},
+		{"ogg file", ogg, false, kindOther, ""},
+		{"m4a file", ftyp("M4A "), false, kindOther, ""},
+	} {
+		kind, format := mediaKind(c.head, c.voice)
+		ensure.DeepEqual(t, kind, c.kind, c.name)
+		ensure.DeepEqual(t, format, c.format, c.name)
+	}
+}
+
+func TestFmtDuration(t *testing.T) {
+	for s, want := range map[int64]string{0: "0:00", 7: "0:07", 65: "1:05", 3599: "59:59", 3600: "1:00:00", 3725: "1:02:05"} {
+		ensure.DeepEqual(t, fmtDuration(s), want)
+	}
+}
+
 func TestCleanFileName(t *testing.T) {
 	for in, want := range map[string]string{
 		"photo.jpg":             "photo.jpg",

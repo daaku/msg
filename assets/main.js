@@ -163,6 +163,8 @@ async function refresh() {
     document.title = doc.title
     showUploadError()
     showCurrentThumb()
+    syncVoice()
+    syncRecorder()
   } catch (err) {
     console.error(err) // offline: the next ping retries
   } finally {
@@ -283,6 +285,13 @@ function showUploadError() {
   const el = document.getElementById('upload-error')
   if (el && el.textContent !== uploadError) el.textContent = uploadError
 }
+function addUploadError(msg) {
+  uploadError = uploadError ? `${uploadError}\n${msg}` : msg
+  showUploadError()
+}
+// enqueueUpload(file, chat, voice) adds a file to the queue. voice marks a
+// recording from the microphone button. Set by the block below.
+let enqueueUpload
 {
   const root = document.documentElement
   const queue = []
@@ -293,10 +302,7 @@ function showUploadError() {
     root.style.setProperty('--upload', pct)
     document.getElementById('upload-ring')?.setAttribute('aria-valuenow', Math.round(pct))
   }
-  const addError = msg => {
-    uploadError = uploadError ? `${uploadError}\n${msg}` : msg
-    showUploadError()
-  }
+  const addError = addUploadError
   const confirmLeave = ev => {
     ev.preventDefault()
     ev.returnValue = ''
@@ -351,11 +357,11 @@ function showUploadError() {
     }
   }
 
-  const upload = async ({ file, chat }) => {
+  const upload = async ({ file, chat, voice }) => {
     const start = sent
     let id = 0
     try {
-      const init = await api('/upload/init', { chat, name: file.name, size: file.size })
+      const init = await api('/upload/init', { chat, name: file.name, size: file.size, voice })
       id = init.file
       for (const [i, url] of init.urls.entries()) {
         const part = file.slice(i * init.partSize, (i + 1) * init.partSize)
@@ -389,6 +395,24 @@ function showUploadError() {
     running = false
   }
 
+  const add = (file, chat, voice, max) => {
+    if (file.size > max) {
+      addError(`${file.name} is larger than the ${fmtBytes(max)} limit`)
+      return
+    }
+    queue.push({ file, chat, voice })
+    total += file.size
+  }
+  const go = () => {
+    progress(0)
+    if (queue.length && !running) work()
+  }
+
+  enqueueUpload = (file, chat, voice) => {
+    add(file, chat, voice, Number(document.querySelector('input[data-upload]')?.dataset.max ?? Infinity))
+    go()
+  }
+
   document.addEventListener('change', ev => {
     const input = ev.target.closest?.('input[data-upload]')
     if (!input) return
@@ -398,16 +422,8 @@ function showUploadError() {
     const max = Number(input.dataset.max)
     uploadError = ''
     showUploadError()
-    for (const file of files) {
-      if (file.size > max) {
-        addError(`${file.name} is larger than the ${fmtBytes(max)} limit`)
-        continue
-      }
-      queue.push({ file, chat })
-      total += file.size
-    }
-    progress(0)
-    if (queue.length && !running) work()
+    for (const file of files) add(file, chat, false, max)
+    go()
   })
 }
 
@@ -597,4 +613,274 @@ document.addEventListener('click', ev => {
     },
     true,
   )
+}
+
+// m:ss, or h:mm:ss from an hour, as fmtDuration in media.go.
+function fmtClock(seconds) {
+  const s = Math.floor(seconds || 0)
+  const ss = String(s % 60).padStart(2, '0')
+  if (s >= 3600) return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${ss}`
+  return `${Math.floor(s / 60)}:${ss}`
+}
+
+// Sets an element's text only when it differs, so nothing mutates for no
+// reason.
+function setText(el, text) {
+  if (el && el.textContent !== text) el.textContent = text
+}
+
+// Voice messages all play through this one audio element. It is not in the
+// page, so a morph never touches it, and iOS, which wants a tap before an
+// element may play, lets it go on to the next message by itself. A player
+// in a message (.voice, data-voice is what to play) only shows the state of
+// this element; syncVoice puts that back after every refresh. The speed is
+// one for all of them and is remembered.
+const VOICE_RATES = [1, 1.25, 1.5, 2]
+const voice = new Audio()
+let voiceID = '' // the id of the .voice element loaded into voice
+let voiceRate = 1
+try {
+  voiceRate = VOICE_RATES.find(r => r === Number(localStorage.voiceRate)) ?? 1
+} catch {} // storage can be off
+voice.defaultPlaybackRate = voice.playbackRate = voiceRate
+
+// The length of a voice message: what the element knows once it has loaded
+// it, or else what the server measured.
+const voiceLength = el =>
+  el.id === voiceID && Number.isFinite(voice.duration) && voice.duration > 0
+    ? voice.duration
+    : Number(el.dataset.duration)
+
+function syncVoice() {
+  if (voiceID && !document.getElementById(voiceID)) {
+    // the message went away, or the page shows something else
+    voice.pause()
+    voiceID = ''
+  }
+  for (const el of document.querySelectorAll('.voice[data-voice]')) {
+    const current = el.id === voiceID
+    const playing = current && !voice.paused
+    const at = current ? voice.currentTime : 0
+    const length = voiceLength(el)
+    el.classList.toggle('playing', playing)
+    const play = el.querySelector('[data-voice-play]')
+    const label = playing ? 'Pause' : 'Play'
+    if (play.getAttribute('aria-label') !== label) play.setAttribute('aria-label', label)
+    const seek = el.querySelector('[data-voice-seek]')
+    const pos = length ? Math.min(1000, Math.round((1000 * at) / length)) : 0
+    if (!seek.matches(':active')) seek.value = pos // not while it is dragged
+    seek.style.setProperty('--played', `${pos / 10}%`)
+    // the position while one is under way, its length otherwise
+    setText(el.querySelector('.voice-time'), fmtClock(current && (playing || at > 0) ? at : length))
+    setText(el.querySelector('[data-voice-speed]'), `${voiceRate}×`)
+  }
+}
+
+{
+  const load = el => {
+    if (el.id === voiceID) return
+    voiceID = el.id
+    voice.src = el.dataset.voice
+    voice.defaultPlaybackRate = voice.playbackRate = voiceRate
+  }
+  const play = el => {
+    load(el)
+    voice.play().catch(err => {
+      if (err.name !== 'AbortError') console.error(err)
+      syncVoice()
+    })
+  }
+  for (const type of ['play', 'pause', 'timeupdate', 'durationchange', 'seeked', 'emptied']) {
+    voice.addEventListener(type, syncVoice)
+  }
+
+  // At the end, go on to the next message if it is a voice message too, and
+  // stop at the first that is not. Day separators are not messages.
+  voice.addEventListener('ended', () => {
+    let next = document.getElementById(voiceID)?.closest('.msg')?.nextElementSibling
+    while (next && !next.matches('.msg')) next = next.nextElementSibling
+    const el = next?.querySelector('.voice[data-voice]')
+    if (el) {
+      play(el)
+    } else {
+      voiceID = ''
+      syncVoice()
+    }
+  })
+
+  document.addEventListener('click', ev => {
+    const button = ev.target.closest?.('[data-voice-play],[data-voice-speed]')
+    const el = button?.closest('.voice[data-voice]')
+    if (!el) return
+    if ('voicePlay' in button.dataset) {
+      if (el.id === voiceID && !voice.paused) voice.pause()
+      else play(el)
+      return
+    }
+    voiceRate = VOICE_RATES[(VOICE_RATES.indexOf(voiceRate) + 1) % VOICE_RATES.length]
+    try {
+      localStorage.voiceRate = voiceRate
+    } catch {}
+    voice.defaultPlaybackRate = voice.playbackRate = voiceRate
+    syncVoice()
+  })
+
+  // Moving the slider of another message loads that one, paused there.
+  document.addEventListener('input', ev => {
+    const seek = ev.target.closest?.('[data-voice-seek]')
+    const el = seek?.closest('.voice[data-voice]')
+    if (!el) return
+    load(el)
+    voice.currentTime = (Number(seek.value) / 1000) * voiceLength(el)
+    syncVoice()
+  })
+
+  syncVoice()
+}
+
+// Recording a voice message. Holding the microphone button records and
+// letting go sends. Sliding up locks the recording, which then goes on
+// without a finger and is sent or deleted with buttons. Sliding towards the
+// start of the line, or Escape, deletes it. A tap too short to be a hold
+// shows how it works instead. From the keyboard the button starts a locked
+// recording. The recording is uploaded like any chosen file, marked as a
+// voice message; the server converts it.
+let recording = null
+
+function syncRecorder() {
+  const started = recording?.started
+  setText(document.getElementById('recorder-time'), fmtClock(started ? (Date.now() - started) / 1000 : 0))
+}
+
+{
+  const root = document.documentElement
+  const LOCK = 72 // CSS pixels up to lock
+  const CANCEL = 120 // CSS pixels sideways to delete
+  const SHORT = 500 // milliseconds: a shorter hold is a tap
+  // Chrome records WebM, Firefox Ogg, Safari MP4; all with Opus where they can.
+  const TYPES = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4;codecs=opus', 'audio/mp4']
+  if (window.MediaRecorder && navigator.mediaDevices?.getUserMedia) root.classList.add('can-record')
+
+  let timer = 0
+  let hintTimer = 0
+  const hint = () => {
+    root.classList.add('record-hint')
+    clearTimeout(hintTimer)
+    hintTimer = setTimeout(() => root.classList.remove('record-hint'), 2500)
+  }
+  const drag = (x, y) => {
+    root.style.setProperty('--record-x', `${x}px`)
+    root.style.setProperty('--record-y', `${y}px`)
+  }
+
+  const lock = () => {
+    recording.locked = true
+    root.classList.add('recording-locked')
+    drag(0, 0)
+  }
+
+  // finish ends the recording, and sends it when send is true.
+  const finish = send => {
+    const r = recording
+    if (!r) return
+    recording = null
+    clearInterval(timer)
+    root.classList.remove('recording', 'recording-locked')
+    drag(0, 0)
+    syncRecorder()
+    if (!r.recorder) return // still waiting for the microphone: start drops it
+    const long = Date.now() - r.started >= SHORT
+    if (send && !long) hint()
+    r.recorder.onstop = () => {
+      for (const track of r.stream.getTracks()) track.stop()
+      if (!send || !long) return
+      const type = r.recorder.mimeType || r.chunks[0]?.type || ''
+      const blob = new Blob(r.chunks, { type })
+      if (!blob.size) return
+      const ext = type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'm4a' : 'webm'
+      enqueueUpload(new File([blob], `Voice message.${ext}`, { type }), r.chat, true)
+    }
+    r.recorder.stop()
+  }
+
+  const start = async (chat, ev) => {
+    const r = (recording = { chat, chunks: [], pointer: ev?.pointerId, x: ev?.clientX, y: ev?.clientY })
+    root.classList.remove('record-hint')
+    root.classList.add('recording')
+    if (!ev) lock()
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    } catch (err) {
+      if (recording === r) finish(false)
+      if (err.name !== 'NotAllowedError') console.error(err)
+      addUploadError('The microphone could not be used.')
+      return
+    }
+    if (recording !== r) {
+      // let go, or deleted, while the browser asked for the microphone
+      for (const track of stream.getTracks()) track.stop()
+      return
+    }
+    const mimeType = TYPES.find(t => MediaRecorder.isTypeSupported(t))
+    r.stream = stream
+    r.recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64000 })
+    r.recorder.ondataavailable = e => {
+      if (e.data.size) r.chunks.push(e.data)
+    }
+    r.recorder.start()
+    r.started = Date.now()
+    timer = setInterval(syncRecorder, 250)
+    syncRecorder()
+  }
+
+  document.addEventListener('pointerdown', ev => {
+    const mic = ev.target.closest?.('[data-record]')
+    if (!mic || ev.button !== 0 || recording) return
+    ev.preventDefault() // no focus, no text selection, no long press menu
+    mic.setPointerCapture(ev.pointerId)
+    start(Number(mic.dataset.record), ev)
+  })
+
+  document.addEventListener('pointermove', ev => {
+    const r = recording
+    if (!r || r.locked || ev.pointerId !== r.pointer) return
+    const rtl = getComputedStyle(root).direction === 'rtl'
+    const x = Math.min(0, (ev.clientX - r.x) * (rtl ? -1 : 1))
+    const y = Math.min(0, ev.clientY - r.y)
+    if (-y > LOCK) {
+      lock()
+    } else if (-x > CANCEL) {
+      finish(false)
+    } else {
+      drag(rtl ? -x : x, y)
+    }
+  })
+
+  for (const type of ['pointerup', 'pointercancel']) {
+    document.addEventListener(type, ev => {
+      const r = recording
+      if (!r || r.locked || ev.pointerId !== r.pointer) return
+      if (!r.recorder && type === 'pointerup') hint()
+      finish(type === 'pointerup')
+    })
+  }
+
+  document.addEventListener('click', ev => {
+    if (ev.target.closest?.('[data-record-cancel]')) return finish(false)
+    if (ev.target.closest?.('[data-record-send]')) return finish(true)
+    // detail is 0 for a click from the keyboard
+    const mic = ev.target.closest?.('[data-record]')
+    if (mic && ev.detail === 0 && !recording) {
+      start(Number(mic.dataset.record))
+      document.getElementById('recorder-send')?.focus()
+    }
+  })
+
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && recording) {
+      ev.preventDefault()
+      finish(false)
+    }
+  })
 }

@@ -18,6 +18,9 @@ used only where it has to be, and passkeys are the only way to sign in.
   background, with a progress ring
 - Images converted with ImageMagick and videos with ffmpeg; the original is
   always kept
+- Voice messages: hold the microphone to record, slide up to lock, slide
+  away to delete. Stored as Opus in MP4, played at 1×, 1.25×, 1.5× or 2×,
+  one after another while they follow each other
 - Link previews, fetched by a client that refuses private and local addresses
 - Live updates over Server-Sent Events
 - Web push notifications, on any number of devices per user
@@ -36,13 +39,14 @@ At runtime:
   (libheif) if those inputs or `IMAGE_FORMAT=avif` matter to you. Check with
   `magick -list format | grep -Ei '^ *(webp|heic|avif)'`.
 - `ffmpeg` and `ffprobe` with the `libx264` encoder (or `libsvtav1` for
-  `VIDEO_FORMAT=av1`) and the `aac` encoder. Check with
-  `ffmpeg -hide_banner -encoders | grep -E 'libx264|libsvtav1|aac'`.
+  `VIDEO_FORMAT=av1`), the `aac` encoder, and `libopus` for voice messages.
+  Check with `ffmpeg -hide_banner -encoders | grep -E 'libx264|libsvtav1|aac|libopus'`.
 - An S3 compatible bucket.
 - A reverse proxy that terminates TLS.
 
 The server starts without `magick`, `ffmpeg` or `ffprobe` and prints a
-warning; images and videos are then offered as plain downloads.
+warning; images, videos and voice messages are then offered as plain
+downloads.
 
 ## Quick start for development
 
