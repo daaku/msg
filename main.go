@@ -80,6 +80,10 @@ const (
 	pSignInOptions      = "/sign-in/options"
 	pSignOut            = "/sign-out"
 	pSWJS               = "/sw.js"
+	pWatchChats         = "/watch/chats"
+	pWatchChat          = "/watch/c/"
+	pWatchLink          = "/w/"
+	pWatchPair          = "/watch/pair"
 )
 
 const defaultAddr = "localhost:8080"
@@ -315,7 +319,9 @@ type app struct {
 	db  *AppDB
 	wa  *webauthn.WebAuthn
 	hub *hub
-	s3  *s3Client
+	// pairs holds watch sign ins waiting for the watch, see watch.go.
+	pairs *pairs
+	s3    *s3Client
 	// fakeS3 is the built in development bucket, nil with a real one.
 	fakeS3 *fakeS3
 	// mediaWake tells the media worker there is a file to convert.
@@ -357,6 +363,7 @@ func newApp(ctx context.Context, cfg config) (*app, error) {
 		now:          time.Now,
 		wa:           wa,
 		hub:          newHub(),
+		pairs:        newPairs(),
 		mediaWake:    make(chan struct{}, 1),
 		pushSem:      make(chan struct{}, pushConcurrency),
 		secrets:      map[string][]byte{},
@@ -1039,6 +1046,11 @@ func (a *app) handler() http.Handler {
 	handle("POST "+pPushSubscribe, a.wrap(accUser, a.pushSubscribe))
 	handle("POST "+pPushUnsubscribe, a.wrap(accUser, a.pushUnsubscribe))
 	handle("POST "+pPushOpened, a.wrap(accUser, a.pushOpened))
+	handle("GET "+pWatchLink+"{code}", a.wrap(accUser, a.watchLink))
+	handle("POST "+pWatchLink+"{code}", a.wrap(accUser, a.watchLinkPost))
+	handle("POST "+pWatchPair, a.wrap(accPublic, a.watchPair))
+	handle("GET "+pWatchChats, a.wrap(accUser, a.watchChats))
+	handle("GET "+pWatchChat+"{id}", a.wrap(accUser, a.watchChatView))
 	if a.cfg.Dev {
 		handle("GET "+pLivereload, http.HandlerFunc(livereload.Handler))
 		handle("GET "+pLivereloadJS, a.wrap(accPublic, a.livereloadJS))

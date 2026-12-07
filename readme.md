@@ -28,6 +28,8 @@ used only where it has to be, and passkeys are the only way to sign in.
 - Stats per user and per group
 - Passkeys, notifications and stats on one settings page
 - Installable as a home screen app, including on iOS
+- A Wear OS watch app for reading and sending voice messages, signed in by
+  scanning a QR code: see [watch/README.md](watch/README.md)
 
 ## Requirements
 

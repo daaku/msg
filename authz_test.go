@@ -342,6 +342,17 @@ func TestAuthorisationMatrix(t *testing.T) {
 			}},
 		"POST /push/opened": {allowed: signedIn, req: m.post(pPushOpened)},
 
+		// the watch
+		"GET /w/{code}":  {allowed: signedIn, req: m.get(pWatchLink + watchCode(strings.Repeat("s", 32)))},
+		"POST /w/{code}": {allowed: signedIn, req: m.post(pWatchLink + watchCode(strings.Repeat("s", 32)))},
+		"POST /watch/pair": {allowed: everyone, req: func(role) *http.Request {
+			c, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+			t.Cleanup(cancel)
+			return m.json(pWatchPair, watchPairIn{Secret: strings.Repeat("n", 32)}).WithContext(c)
+		}},
+		"GET /watch/chats":   {allowed: signedIn, req: m.get(pWatchChats)},
+		"GET /watch/c/{id}": {allowed: members, req: m.get(pWatchChat + idStr(m.g.ID))},
+
 		// admin
 		"GET /admin":        {allowed: roles(rAdmin), req: m.get(pAdmin)},
 		"GET /admin/groups": {allowed: roles(rAdmin), req: m.get(pAdminGroups)},
@@ -447,6 +458,7 @@ func TestAuthorisationMatrix(t *testing.T) {
 		"POST icon":    {allowed: 0, req: m.post(dm+"/icon", "image", jpegDataURL(t, 32, 32))},
 		"POST add":     {allowed: 0, req: m.post(dm+"/members/add", "user", idStr(victim.ID))},
 		"POST remove":  {allowed: 0, req: m.post(dm+"/members/remove", "user", idStr(member.ID))},
+		"GET watch":    {allowed: dmOnly, req: m.get(pWatchChat + idStr(m.dm.ID))},
 		"POST upload": {allowed: dmOnly, req: func(role) *http.Request {
 			return m.json(pUploadInit, uploadInitIn{Chat: m.dm.ID, Name: "x", Size: 5})
 		}},

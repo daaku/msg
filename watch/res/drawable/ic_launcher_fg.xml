@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- msg's speech bubble, with a sound wave in place of the dots. The
+     bubble stays inside the central 66dp that every mask keeps. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M42,30 L66,30 A10,10 0,0 1,76 40 L76,56 A10,10 0,0 1,66 66 L50,66 L39.5,74 A1,1 0,0 1,37.9 73 L40,65.6 A10,10 0,0 1,32 56 L32,40 A10,10 0,0 1,42 30 Z" />
+    <path android:strokeColor="#2F6FDE" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M42,45 L42,51 M48,40 L48,56 M54,43 L54,53 M60,38 L60,58 M66,45 L66,51" />
+</vector>

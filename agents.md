@@ -98,6 +98,8 @@ push.go        push subscriptions, sending, opened tracking, snooze reminders
 stats.go       stats helpers and stats pages
 *_test.go      one test file per source file, plus main_test.go for the harness
 cmd/msgd/      the desktop notifier: a separate Go module, see below
+watch.go       watch sign in by QR code and the watch's JSON views
+watch/         the Wear OS app: plain Java, see watch/README.md
 db/NNN_*.sql   migrations (sqlmig)
 assets/        main.css, main.js, sw.js, paxi.js, icons, robots.txt
 .hooks/        pre-commit (fast) and pre-push (full) checks
@@ -233,8 +235,9 @@ generated on first start and stored in the `config` table.
   ping that means "something you can see changed".
 - On a ping the browser fetches the current URL again as a normal full page,
   takes `#app` out of the response and morphs the live `#app` towards it with
-  paxi. There are no partial renders and no JSON view endpoints. A page is
-  correct if a plain reload shows the right thing.
+  paxi. There are no partial renders and no JSON view endpoints, except
+  the watch's (see below). A page is correct if a plain reload shows the
+  right thing.
 - Forms marked `data-morph` are submitted with `fetch` and followed by the
   same refresh. Without JavaScript they still work as ordinary forms.
 - After any change that other people can see, call `a.notifyChat(ctx, chatID)`.
@@ -269,6 +272,23 @@ generated on first start and stored in the `config` table.
 - `cmd/msgd` has its own `go.mod`, so `./...`, the hooks and CI do not see
   it. It is built with MyGo (`github.com/egoist/mygo`), like
   `~/workspace/priority-notify`.
+
+### The watch app
+
+- `watch/` is a Wear OS app in plain Java on the platform SDK, built by
+  `watch/build.sh` with no Gradle. Like `cmd/msgd`, the hooks and CI do not
+  see it. It shows chats, text and voice messages and sends voice messages
+  only. Read `watch/README.md` before changing it or `watch.go`.
+- It signs in with a QR code of `/w/{code}`, where the code is a hash of a
+  secret only the watch knows. A signed in user confirms on that page; the
+  watch picks up the session token by waiting on `POST /watch/pair` with
+  the secret. Approved tokens live in memory (`a.pairs`) for `pairTTL`.
+- `GET /watch/chats` and `GET /watch/c/{id}` are the one exception to "no
+  JSON view endpoints": small views for the watch, with an ETag so a
+  refresh after a ping costs no body. Their fields are the watch's API:
+  add to them, do not change them.
+- It sends voice messages through `/upload/init` (with `voice: true`),
+  the part URL and `/upload/complete`, recorded as Ogg Opus.
 
 ### Media
 
