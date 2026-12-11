@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -361,5 +362,74 @@ func TestView(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	if len(a.notes) != 0 {
 		t.Fatalf("escape left %+v", a.notes)
+	}
+}
+
+// TestStreamTimesOutWithoutHeaders is a server that takes the request and
+// never answers, as one whose connection died with the network.
+func TestStreamTimesOutWithoutHeaders(t *testing.T) {
+	old := heartbeatTimeout
+	heartbeatTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { heartbeatTimeout = old })
+	hang := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-hang:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(hang) })
+	c, _ := newTestClient(t, srv, &state{})
+	w := newWatcher(c, newRecorder().events())
+	done := make(chan error, 1)
+	go func() { done <- w.stream(t.Context()) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("no error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream waited on")
+	}
+}
+
+// TestStreamNewConnection checks each stream dials a connection of its
+// own, so none waits on one that died with the network. It is HTTP/2, as
+// behind a TLS proxy, whose connections outlive a canceled stream.
+func TestStreamNewConnection(t *testing.T) {
+	f := &fakeServer{token: "tok", pictures: map[string]int{}}
+	srv := httptest.NewUnstartedServer(f)
+	var mu sync.Mutex
+	conns := 0
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			mu.Lock()
+			conns++
+			mu.Unlock()
+		}
+	}
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	c, _ := newTestClient(t, srv, &state{})
+	tls := srv.Client().Transport.(*http.Transport).TLSClientConfig
+	c.stream.Transport.(*http.Transport).TLSClientConfig = tls.Clone()
+	c.pics.Transport = srv.Client().Transport
+	rec := newRecorder()
+	w := newWatcher(c, rec.events())
+	reconnect := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go w.run(ctx, reconnect)
+	f.send(t, 0, event(7))
+	rec.wait(t, 1)
+	reconnect <- struct{}{}
+	f.send(t, 1, event(8))
+	rec.wait(t, 1)
+	mu.Lock()
+	defer mu.Unlock()
+	if conns != 2 {
+		t.Fatalf("%d connections for 2 streams", conns)
 	}
 }

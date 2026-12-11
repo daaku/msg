@@ -141,12 +141,19 @@ func newClient(path string, st *state) (*client, error) {
 	}
 	// A redirect is the server sending a signed out client to sign in.
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	// Each stream dials a connection of its own, which goes when the
+	// stream does. One kept for reuse may have died without a word, as
+	// when a VPN comes or goes: an HTTP/2 connection that has carried a
+	// stream's heartbeats is taken for healthy, and a new stream on it
+	// would wait for headers that never come.
+	streamTransport := http.DefaultTransport.(*http.Transport).Clone()
+	streamTransport.DisableKeepAlives = true
 	return &client{
 		base:   base,
 		path:   path,
 		st:     st,
 		pics:   &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
-		stream: &http.Client{CheckRedirect: noRedirect},
+		stream: &http.Client{Transport: streamTransport, CheckRedirect: noRedirect},
 	}, nil
 }
 
@@ -297,10 +304,12 @@ func (w *watcher) handle(ctx context.Context, m eventMessage) {
 	w.events.Add(n)
 }
 
-const (
-	heartbeatTimeout = 70 * time.Second // the server sends one every 25s
-	maxBackoff       = time.Minute
-)
+// heartbeatTimeout is how long a stream may go silent, its response
+// headers included, before it is taken for dead: the server sends a
+// heartbeat every 25s.
+var heartbeatTimeout = 70 * time.Second
+
+const maxBackoff = time.Minute
 
 // run keeps the event stream open until ctx is done or the session ends.
 // reconnect drops the stream at once, as after a resume, when it may be
@@ -351,13 +360,19 @@ func (w *watcher) stream(ctx context.Context) error {
 	if id := w.c.lastEventID(); id > 0 {
 		req.Header.Set("Last-Event-ID", strconv.FormatInt(id, 10))
 	}
+	// The watchdog covers the connect and the wait for headers too: on a
+	// network that went away a request may hang until TCP gives up, many
+	// minutes on.
+	watchdog := time.AfterFunc(heartbeatTimeout, cancel)
+	defer watchdog.Stop()
 	resp, err := w.c.do(w.c.stream, req)
 	if err != nil {
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			return fmt.Errorf("no response in %v", heartbeatTimeout)
+		}
 		return err
 	}
 	defer resp.Body.Close()
-	watchdog := time.AfterFunc(heartbeatTimeout, cancel)
-	defer watchdog.Stop()
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(nil, 1<<20)
 	var data []string
