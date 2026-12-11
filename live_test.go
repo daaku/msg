@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/skudra-go/ant"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -322,13 +323,25 @@ func TestEventsMessages(t *testing.T) {
 	ta.post(chatPath(group.ID)+"/rename", url.Values{"name": {"Crew"}}, ta.as(alice))
 	bobMsgs.quiet()
 
-	// attachments say what they are
-	pic := ta.mediaMessage(alice, group, kindImage)
-	ta.app.notifyChat(t.Context(), group.ID) // as the upload's afterMessage does
+	// attachments say what they are. Real bytes are uploaded, not
+	// mediaMessage's placeholder: the upload's own event can be read before
+	// that helper sets the kind.
+	upload := func(name string, data []byte, voice bool) Message {
+		w := ta.apiPost(pUploadInit, uploadInitIn{Chat: group.ID, Name: name, Size: int64(len(data)), Voice: voice},
+			ta.as(alice))
+		ensure.DeepEqual(t, w.Code, http.StatusOK, w.Body.String())
+		out := decodeJSON[uploadInitOut](t, w)
+		ta.uploadParts(out.URLs, data)
+		w = ta.apiPost(pUploadComplete, uploadFileIn{File: out.File}, ta.as(alice))
+		ensure.DeepEqual(t, w.Code, http.StatusOK, w.Body.String())
+		msg, err := ta.app.db.Messages.Where(ant.Eq(&Messages.FileID, &out.File)).Single(t.Context())
+		ensure.Nil(t, err)
+		return *msg
+	}
+	pic := upload("p.png", tinyPNG(t), false)
 	m = bobMsgs.message()
 	ensure.True(t, m.ID == pic.ID && m.Attachment == "image" && m.Chat.Name == "Crew", m)
-	voice := ta.mediaMessage(alice, group, kindAudio)
-	ta.app.notifyChat(t.Context(), group.ID)
+	voice := upload("v.ogg", []byte("OggS\x00\x02\x00\x00"), true)
 	m = bobMsgs.message()
 	ensure.True(t, m.ID == voice.ID && m.Attachment == "audio", m)
 
