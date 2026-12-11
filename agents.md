@@ -43,7 +43,7 @@ read all of it before starting any task.
   because it is long.
 - Not in scope, do not build: replies or threads, mentions, markdown or rich
   text, search, display names, unread counters, mute, edit or
-  delete history, user deletion, rate limiting, paste or drag and drop
+  delete history, user deletion, rate limiting, drag and drop
   upload. Voice messages are in scope; other audio files are plain files.
 - Everything personal to a user (profile picture, passkeys, add passkey
   links, notifications, stats, sign out) lives on the single `/settings` page. Do not add another
@@ -369,7 +369,8 @@ event handler attributes (the CSP forbids them).
 4. The `EventSource` for `/events`, closed while the tab is hidden.
 5. `data-morph` form and link enhancement (including closing the popover a
    submitted form sits in).
-6. Chunked upload to S3 with the progress ring.
+6. Chunked upload to S3 with the progress ring, of files chosen with the
+   attach button or pasted into the composer.
 7. Enter to send in the composer on devices with a fine pointer.
 8. Setting the `tz` cookie from the browser time zone.
 9. Select all on focus for copyable link fields.

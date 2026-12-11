@@ -413,17 +413,33 @@ let enqueueUpload
     go()
   }
 
-  document.addEventListener('change', ev => {
-    const input = ev.target.closest?.('input[data-upload]')
-    if (!input) return
-    const files = [...input.files]
-    input.value = '' // so the same file can be chosen again
+  const addFiles = (input, files) => {
     const chat = Number(input.dataset.upload)
     const max = Number(input.dataset.max)
     uploadError = ''
     showUploadError()
     for (const file of files) add(file, chat, false, max)
     go()
+  }
+
+  document.addEventListener('change', ev => {
+    const input = ev.target.closest?.('input[data-upload]')
+    if (!input) return
+    const files = [...input.files]
+    input.value = '' // so the same file can be chosen again
+    addFiles(input, files)
+  })
+
+  // Pasting a picture (or any file) into the composer uploads it as if it
+  // had been chosen with the attach button. Text being pasted, and the text
+  // already typed, are left alone.
+  document.addEventListener('paste', ev => {
+    if (ev.target.id !== 'composer-body') return
+    const files = [...(ev.clipboardData?.files ?? [])]
+    const input = ev.target.form?.querySelector('input[data-upload]')
+    if (!files.length || !input) return
+    ev.preventDefault()
+    addFiles(input, files)
   })
 }
 
