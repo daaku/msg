@@ -364,7 +364,8 @@ generated on first start and stored in the `config` table.
 event handler attributes (the CSP forbids them).
 
 1. Passkey create and get (`navigator.credentials`).
-2. Service worker registration and push subscribe and unsubscribe.
+2. Service worker registration, push subscribe and unsubscribe, and closing
+   this device's notifications for the open chat whenever the page is visible.
 3. `refresh()`: fetch the current URL and morph `#app`.
 4. The `EventSource` for `/events`, closed while the tab is hidden.
 5. `data-morph` form and link enhancement (including closing the popover a

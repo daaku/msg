@@ -50,16 +50,31 @@ document.addEventListener('click', async ev => {
     document.body.classList.remove('push-granted', 'push-denied', 'push-prompt', 'push-unavailable')
     document.body.classList.add(`push-${state}`)
   }
+  // Close the notifications this device is still showing for the chat that
+  // is open in front of the reader. Snooze reminders are left alone.
+  const clearNotifications = async registration => {
+    const chat = document.getElementById('app')?.dataset.chat
+    if (!chat) return
+    try {
+      for (const n of await registration.getNotifications({ tag: `chat-${chat}` })) n.close()
+    } catch (err) {
+      console.error(err)
+    }
+  }
   if (sw) {
     ;(async () => {
       try {
         const registration = await navigator.serviceWorker.register(sw, { updateViaCache: 'none' })
         mark(await registration.pushManager?.permissionState({ userVisibleOnly: true }) ?? 'unavailable')
+        if (!document.hidden) clearNotifications(registration)
       } catch (err) {
         console.error(err)
         mark('unavailable')
       }
     })()
+    document.addEventListener('visibilitychange', async () => {
+      if (!document.hidden) clearNotifications(await navigator.serviceWorker.ready)
+    })
   }
 
   document.addEventListener('click', async ev => {
