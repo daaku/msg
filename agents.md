@@ -310,6 +310,12 @@ generated on first start and stored in the `config` table.
   (`audio/mp4`): the most efficient codec for speech, played by browsers,
   Android and Wear OS, and iOS 17 and later. A voice message is never part of
   an album.
+- While a file is `uploading`, the chat page shows its uploader (and no one
+  else) a placeholder after the newest message, `#u{fileID}`, shaped by a
+  guess from the file name (`uploadKind`): a box for a picture or a video, a
+  row for a voice message or any other file. `/upload/init` and dropping an
+  upload ping only the uploader; completing it posts the message, which
+  replaces the placeholder in the same render. No JavaScript draws it.
 - "Bytes downloaded" is counted in `/f/`: each redirect adds the size of that
   variant. It is an estimate, because the bytes themselves never pass through
   this server.

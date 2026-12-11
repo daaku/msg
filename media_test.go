@@ -461,6 +461,76 @@ func TestUploadCompleteConcurrent(t *testing.T) {
 	ensure.DeepEqual(t, us.BytesUploaded, int64(5))
 }
 
+func TestUploadKindGuess(t *testing.T) {
+	for name, want := range map[string]fileKind{
+		"IMG_1.HEIC": kindImage, "image.png": kindImage, "a.jpeg": kindImage,
+		"clip.MOV": kindVideo, "b.mp4": kindVideo, "c.webm": kindVideo,
+		"notes.pdf": kindOther, "noext": kindOther, "x.jpg.zip": kindOther,
+	} {
+		ensure.DeepEqual(t, uploadKind(File{Name: name, Kind: kindOther}), want, name)
+	}
+	ensure.DeepEqual(t, uploadKind(File{Name: "Voice message.webm", Kind: kindAudio}), kindAudio)
+}
+
+// An upload in flight shows a placeholder shaped like its kind, to the
+// uploader only, until it completes or is aborted.
+func TestUploadPlaceholder(t *testing.T) {
+	ta := newTestApp(t)
+	alice := ta.newUser("alice", "group")
+	bob := ta.newUser("bob")
+	chat := ta.newChat(alice, "Team", bob)
+	other := ta.newChat(alice, "Other", bob)
+	ca, _ := ta.app.hub.subscribe(alice.ID, 0)
+	cb, _ := ta.app.hub.subscribe(bob.ID, 0)
+
+	photo := ta.uploadInit(alice, chat, "IMG_1.HEIC", 5)
+	ensure.True(t, pinged(ca), "the uploader's pages are pinged")
+	ensure.False(t, pinged(cb), "nobody else is told an upload began")
+	video := ta.uploadInit(alice, chat, "clip.mov", 5)
+	doc := ta.uploadInit(alice, chat, "report.pdf", 5)
+	w := ta.apiPost(pUploadInit, uploadInitIn{Chat: chat.ID, Name: "Voice message.webm", Size: 5, Voice: true}, ta.as(alice))
+	ensure.DeepEqual(t, w.Code, http.StatusOK, w.Body.String())
+	voice := decodeJSON[uploadInitOut](t, w)
+
+	page := ta.get(chatPath(chat.ID), ta.as(alice)).Body.String()
+	for _, c := range []struct {
+		id   int64
+		want string
+	}{
+		{photo.File, `icon-image`},
+		{video.File, `icon-film`},
+		{doc.File, `icon-file`},
+		{voice.File, `icon-mic`},
+	} {
+		i := strings.Index(page, `id="u`+idStr(c.id)+`"`)
+		ensure.True(t, i >= 0, c.want)
+		ensure.StringContains(t, page[i:], "Uploading…")
+		ensure.StringContains(t, page[i:i+600], c.want)
+	}
+	ensure.StringContains(t, page, `file-uploading file-uploading-media`)
+
+	ensure.False(t, strings.Contains(ta.get(chatPath(chat.ID), ta.as(bob)).Body.String(), "Uploading…"),
+		"others do not see it")
+	ensure.False(t, strings.Contains(ta.get(chatPath(other.ID), ta.as(alice)).Body.String(), "Uploading…"),
+		"other chats do not show it")
+
+	// finishing replaces the placeholder with the message
+	ta.uploadParts(doc.URLs, []byte("12345"))
+	w = ta.apiPost(pUploadComplete, uploadFileIn{File: doc.File}, ta.as(alice))
+	ensure.DeepEqual(t, w.Code, http.StatusOK, w.Body.String())
+	page = ta.get(chatPath(chat.ID), ta.as(alice)).Body.String()
+	ensure.False(t, strings.Contains(page, `id="u`+idStr(doc.File)+`"`))
+	ensure.StringContains(t, page, `download="report.pdf"`)
+
+	// aborting takes it away and tells the uploader's pages
+	pinged(ca)
+	ta.apiPost(pUploadAbort, uploadFileIn{File: photo.File}, ta.as(alice))
+	ensure.True(t, pinged(ca), "abort pings the uploader")
+	page = ta.get(chatPath(chat.ID), ta.as(alice)).Body.String()
+	ensure.False(t, strings.Contains(page, `id="u`+idStr(photo.File)+`"`))
+	ensure.StringContains(t, page, `id="u`+idStr(video.File)+`"`)
+}
+
 func TestUploadAbort(t *testing.T) {
 	ta := newTestApp(t)
 	ctx := t.Context()

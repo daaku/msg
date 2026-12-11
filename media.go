@@ -287,6 +287,8 @@ func (a *app) uploadInit(r *http.Request, in uploadInitIn) (any, error) {
 		_ = a.s3.abortMultipart(context.WithoutCancel(ctx), key, uploadID)
 		return nil, serr.Wrap(err)
 	}
+	// The uploader's pages show a placeholder while it is in flight.
+	a.hub.notifyUsers(user.ID)
 	out := uploadInitOut{File: file.ID, PartSize: partSize}
 	for n := 1; n <= partCount(in.Size); n++ {
 		out.URLs = append(out.URLs, a.s3.presignPart(key, uploadID, n, partURLExpiry))
@@ -314,6 +316,7 @@ func (a *app) dropUpload(ctx context.Context, f File) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "delete upload %d: %v\n", f.ID, err)
 	}
+	a.hub.notifyUsers(f.UserID) // takes its placeholder away
 }
 
 // checkParts verifies that S3 holds exactly the parts a file of the declared
@@ -749,6 +752,61 @@ func fileNode(f File) g.Node {
 			h.Src(filePath(f.ID, "c")))
 	}
 	return fileDownload(f)
+}
+
+// uploadKind guesses what a file still being uploaded will be, from its
+// name, so its placeholder can look like it. A voice message says so when it
+// starts. The bytes decide the real kind once the upload is complete.
+func uploadKind(f File) fileKind {
+	if f.Kind == kindAudio {
+		return kindAudio
+	}
+	switch strings.ToLower(strings.TrimPrefix(filepath.Ext(f.Name), ".")) {
+	case "jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "bmp", "tif", "tiff":
+		return kindImage
+	case "mp4", "m4v", "mov", "webm", "mkv", "avi", "3gp":
+		return kindVideo
+	}
+	return kindOther
+}
+
+// uploadNodes are the placeholders for the viewer's own uploads into the
+// chat that have not finished, after the newest message. Only the uploader
+// sees them. first gives the first one the tail of a new run.
+func uploadNodes(files []*File, first bool) g.Node {
+	var nodes g.Group
+	for i, f := range files {
+		class := "msg mine msg-upload"
+		if first && i == 0 {
+			class += " first"
+		}
+		nodes = append(nodes, h.Article(h.ID(fmt.Sprintf("u%d", f.ID)), h.Class(class),
+			h.Aria("busy", "true"),
+			h.Div(h.Class("msg-file"), uploadingNode(*f))))
+	}
+	return nodes
+}
+
+// uploadingNode is the placeholder of one upload, shaped like what the
+// message will show: a box for a picture or a video, a row for a voice
+// message or any other file. The CSS gives it a shimmer.
+func uploadingNode(f File) g.Node {
+	note := h.Span(h.Class("file-note"), h.Role("status"), g.Text("Uploading…"))
+	switch kind := uploadKind(f); kind {
+	case kindImage, kindVideo:
+		name := "image"
+		if kind == kindVideo {
+			name = "film"
+		}
+		return h.Div(h.Class("file-uploading file-uploading-media"),
+			icon(name), h.Span(h.Class("file-name"), g.Text(f.Name)), note)
+	case kindAudio:
+		return h.Div(h.Class("file-uploading"),
+			icon("mic"), h.Span(h.Class("file-name"), g.Text("Voice message")), note)
+	}
+	return h.Div(h.Class("file-uploading"),
+		icon("file"), h.Span(h.Class("file-name"), g.Text(f.Name)),
+		h.Span(h.Class("file-note"), g.Text(fmtBytes(f.Size))), note)
 }
 
 // voiceNode is the player of a voice message. main.js plays every voice

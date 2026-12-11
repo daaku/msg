@@ -858,6 +858,22 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) error {
 			g.Text("Show earlier messages"))
 	}
 
+	// The viewer's own unfinished uploads into this chat, as placeholders.
+	var uploads g.Node
+	if v.Member {
+		files, err := a.db.Files.
+			Where(
+				ant.Eq(&Files.ChatID, v.Chat.ID),
+				ant.Eq(&Files.UserID, v.User.ID),
+				ant.Eq(&Files.Status, statusUploading)).
+			OrderBy(&Files.ID).
+			All(ctx)
+		if err != nil {
+			return serr.Wrap(err)
+		}
+		uploads = uploadNodes(files, len(rows) == 0 || rows[len(rows)-1].UserID != v.User.ID)
+	}
+
 	var composer g.Node
 	if v.Member {
 		composer = h.Form(h.ID("composer"), h.Method("post"), h.Action(base+"/send"),
@@ -882,7 +898,7 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) error {
 	return a.chatPage(w, r, v.User, &v.Chat, g.Group{
 		paneHead(v),
 		h.Div(h.ID("scroll"), h.Class("scroll"),
-			h.Div(h.ID("messages"), g.If(!v.Chat.IsDM, h.Class("group")), earlier, a.messageNodes(v, rows, viewerLoc(r)))),
+			h.Div(h.ID("messages"), g.If(!v.Chat.IsDM, h.Class("group")), earlier, a.messageNodes(v, rows, viewerLoc(r)), uploads)),
 		composer,
 	})
 }
