@@ -245,8 +245,6 @@ func TestVideoConversionCancelledOnShutdown(t *testing.T) {
 	ensure.DeepEqual(t, ta.file(id).Status, statusReady)
 }
 
-// voice messages
-
 // uploadVoice uploads data as the composer's microphone button does.
 func (ta *testApp) uploadVoice(user *testUser, chat Chat, name string, data []byte) int64 {
 	ta.t.Helper()

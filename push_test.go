@@ -361,8 +361,6 @@ func TestPushShutdownWaits(t *testing.T) {
 	}
 }
 
-// snoozes
-
 func (ta *testApp) snooze(u *testUser, chat Chat, m Message, when string, opts ...reqOpt) int {
 	ta.t.Helper()
 	return ta.post(messagePath(chat.ID, m.ID)+"/snooze", url.Values{"when": {when}},

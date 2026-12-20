@@ -1205,8 +1205,6 @@ func TestAdminRecovery(t *testing.T) {
 	ensure.DeepEqual(t, invitesSent(t, ta, admin.ID), int64(0))
 }
 
-// profile picture
-
 func testImage(w, h int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for y := range h {

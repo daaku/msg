@@ -551,8 +551,6 @@ func TestForeignKeysEnforced(t *testing.T) {
 	ensure.Err(t, err, regexp.MustCompile("FOREIGN KEY"))
 }
 
-// auth harness
-
 var testRP = virtualwebauthn.RelyingParty{
 	ID:     "localhost",
 	Name:   "msg",
@@ -673,8 +671,6 @@ func (ta *testApp) signIn(auth *virtualwebauthn.Authenticator, cred virtualwebau
 	resp := virtualwebauthn.CreateAssertionResponse(testRP, *auth, cred, *ao)
 	return ta.post(pSignIn, url.Values{"json": {resp}}, withCookies(wo))
 }
-
-// chat harness
 
 // newChat creates a group made by creator with the given other members.
 func (ta *testApp) newChat(creator *testUser, name string, members ...*testUser) Chat {

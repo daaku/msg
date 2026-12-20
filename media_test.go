@@ -713,8 +713,6 @@ func TestMediaBox(t *testing.T) {
 	}
 }
 
-// albums and the media page
-
 // mediaMessage is a message with a converted picture or video, made without
 // running the converters.
 func (ta *testApp) mediaMessage(user *testUser, chat Chat, kind fileKind) Message {

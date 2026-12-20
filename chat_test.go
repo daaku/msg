@@ -1073,8 +1073,6 @@ func TestMessageMenu(t *testing.T) {
 	}
 }
 
-// reactions
-
 func react(ta *testApp, chat Chat, m Message, emoji string, u *testUser) int {
 	ta.t.Helper()
 	return ta.post(chatPath(chat.ID)+"/react", url.Values{
@@ -1262,8 +1260,6 @@ func TestReactionsConstantQueries(t *testing.T) {
 		ensure.DeepEqual(t, strings.Count(body, `id="m`+id+`-pick"`), 1)
 	}
 }
-
-// archiving
 
 func isArchived(t *testing.T, ta *testApp, chatID, userID int64) bool {
 	t.Helper()
@@ -1468,8 +1464,6 @@ func TestEmojiOnly(t *testing.T) {
 	ensure.StringContains(t, body, `<article id="m`+idStr(m1.ID)+`" class="msg mine first emoji-only">`)
 	ensure.StringContains(t, body, `<article id="m`+idStr(m2.ID)+`" class="msg mine">`)
 }
-
-// group icon
 
 // setChatIcon posts an icon for the group as u and returns the chat as it
 // is afterwards.

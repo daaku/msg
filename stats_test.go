@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -74,34 +75,46 @@ func TestStatsAccumulate(t *testing.T) {
 func statsSnapshot(t *testing.T, ta *testApp) map[string]int64 {
 	t.Helper()
 	ta.app.bg.Wait() // pushes are counted in the background
-	out := map[string]int64{}
-	rows, err := ta.app.db.DB().QueryContext(t.Context(), `SELECT users.username, messages_sent,
-		images_uploaded, videos_uploaded, files_uploaded, bytes_uploaded, bytes_downloaded,
-		pushes_sent, pushes_opened, invites_sent
-		FROM user_stats JOIN users ON users.id = user_stats.user_id`)
-	ensure.Nil(t, err)
-	userCols := []string{"messages_sent", "images_uploaded", "videos_uploaded", "files_uploaded",
-		"bytes_uploaded", "bytes_downloaded", "pushes_sent", "pushes_opened", "invites_sent"}
-	for rows.Next() {
-		var name string
-		v := make([]int64, len(userCols))
-		ensure.Nil(t, rows.Scan(&name, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]))
-		for i, c := range userCols {
-			out["user "+name+" "+c] = v[i]
-		}
+	out := scanStats(t, query(t, ta,
+		`SELECT users.username, messages_sent, images_uploaded, videos_uploaded,
+		 files_uploaded, bytes_uploaded, bytes_downloaded, pushes_sent,
+		 pushes_opened, invites_sent
+		 FROM user_stats JOIN users ON users.id = user_stats.user_id`),
+		[]string{"messages_sent", "images_uploaded", "videos_uploaded", "files_uploaded",
+			"bytes_uploaded", "bytes_downloaded", "pushes_sent", "pushes_opened", "invites_sent"},
+		func(first any) string { return "user " + first.(string) })
+	for k, v := range scanStats(t, query(t, ta,
+		`SELECT chat_id, images_uploaded, videos_uploaded, files_uploaded,
+		 bytes_uploaded, bytes_downloaded FROM chat_stats`),
+		[]string{"images_uploaded", "videos_uploaded", "files_uploaded",
+			"bytes_uploaded", "bytes_downloaded"},
+		func(first any) string { return fmt.Sprintf("chat %d", first.(int64)) }) {
+		out[k] = v
 	}
-	ensure.Nil(t, rows.Err())
-	rows.Close()
-	rows, err = ta.app.db.DB().QueryContext(t.Context(), `SELECT chat_id, images_uploaded,
-		videos_uploaded, files_uploaded, bytes_uploaded, bytes_downloaded FROM chat_stats`)
+	return out
+}
+
+func query(t *testing.T, ta *testApp, q string) *sql.Rows {
+	t.Helper()
+	rows, err := ta.app.db.DB().QueryContext(t.Context(), q)
 	ensure.Nil(t, err)
-	chatCols := []string{"images_uploaded", "videos_uploaded", "files_uploaded", "bytes_uploaded", "bytes_downloaded"}
+	return rows
+}
+
+// scanStats maps each row of rows to "<key> <column>" counters.
+func scanStats(t *testing.T, rows *sql.Rows, cols []string, key func(first any) string) map[string]int64 {
+	t.Helper()
+	out := map[string]int64{}
 	for rows.Next() {
-		var id int64
-		v := make([]int64, len(chatCols))
-		ensure.Nil(t, rows.Scan(&id, &v[0], &v[1], &v[2], &v[3], &v[4]))
-		for i, c := range chatCols {
-			out[fmt.Sprintf("chat %d %s", id, c)] = v[i]
+		var first any
+		vals := make([]int64, len(cols))
+		args := []any{&first}
+		for i := range vals {
+			args = append(args, &vals[i])
+		}
+		ensure.Nil(t, rows.Scan(args...))
+		for i, c := range cols {
+			out[key(first)+" "+c] = vals[i]
 		}
 	}
 	ensure.Nil(t, rows.Err())
