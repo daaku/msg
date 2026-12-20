@@ -794,6 +794,14 @@ func httpErr(code int, msg string) error {
 	return &httpError{code: code, msg: msg}
 }
 
+// httpStatus is the status of an httpError, or 0 for any other error.
+func httpStatus(err error) int {
+	if he, ok := errors.AsType[*httpError](err); ok {
+		return he.code
+	}
+	return 0
+}
+
 func (a *app) renderError(w http.ResponseWriter, r *http.Request, err error) {
 	code, msg := http.StatusInternalServerError, "Something went wrong."
 	var detail g.Node

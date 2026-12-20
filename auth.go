@@ -598,16 +598,16 @@ func (a *app) invitePost(w http.ResponseWriter, r *http.Request) error {
 // bootstrap prints a sign up link for the first admin while there are no
 // users. Each start replaces the previous link.
 func (a *app) bootstrap(ctx context.Context) error {
-	n, err := a.db.Users.Count(ctx)
-	if err != nil {
-		return serr.Wrap(err)
-	}
-	if n > 0 {
-		return nil
-	}
 	var inv *Invite
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		_, err := tx.Invites.
+	err := a.db.Tx(ctx, func(tx *AppDB) error {
+		n, err := tx.Users.Count(ctx)
+		if err != nil {
+			return serr.Wrap(err)
+		}
+		if n > 0 {
+			return nil // already started; inv stays nil
+		}
+		_, err = tx.Invites.
 			Where(
 				ant.IsNull(&Invites.CreatedBy),
 				ant.IsNull(&Invites.UserID)).
@@ -622,7 +622,7 @@ func (a *app) bootstrap(ctx context.Context) error {
 		})
 		return err
 	})
-	if err != nil {
+	if err != nil || inv == nil {
 		return err
 	}
 	fmt.Println("Bootstrap admin:", a.inviteURL(inv))

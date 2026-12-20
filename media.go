@@ -348,7 +348,13 @@ func (a *app) uploadComplete(r *http.Request, in uploadFileIn) (any, error) {
 	file := *f
 	// The user must still be a member now, not only when the upload began.
 	chat, member, _, err := a.chatAccess(ctx, user, file.ChatID)
-	if err != nil || !member {
+	if err != nil {
+		if httpStatus(err) == http.StatusNotFound {
+			a.dropUpload(ctx, file)
+		}
+		return nil, err
+	}
+	if !member {
 		a.dropUpload(ctx, file)
 		return nil, errNotFound
 	}
