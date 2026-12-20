@@ -96,8 +96,6 @@ func vapidPublic(key *ecdsa.PrivateKey) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// subscriptions
-
 // parseSubscription reads a browser's PushSubscription JSON and checks it.
 func parseSubscription(raw []byte) (*webpush.Subscription, error) {
 	var s webpush.Subscription
@@ -226,8 +224,6 @@ func (a *app) settingsNotifications(r *http.Request, u *User) (g.Node, error) {
 		list,
 	), nil
 }
-
-// sending
 
 // pushPayload is what the service worker shows.
 type pushPayload struct {
@@ -399,8 +395,6 @@ func (a *app) dropSub(ctx context.Context, row *PushSubscription) {
 		fmt.Fprintf(os.Stderr, "delete push subscription %d: %+v\n", row.ID, serr.Wrap(err))
 	}
 }
-
-// snoozes
 
 const (
 	snoozeInterval = 30 * time.Second
@@ -643,9 +637,7 @@ func (a *app) fireSnooze(ctx context.Context, s Snooze) error {
 		return nil
 	}
 	// Nothing is sent for a deleted message, or to a user who is no longer
-	// a member of its chat. ant v0.5.1 renders a relation filter nested in
-	// another one with clashing aliases, so this is an explicit subquery
-	// rather than HasOne(&Messages.Chat, Has(&Chats.Members, ...)).
+	// a member of its chat.
 	msg, err := a.db.Messages.
 		Scope(withPushData).
 		Where(

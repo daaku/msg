@@ -909,8 +909,6 @@ func (a *app) startJanitor() {
 	})
 }
 
-// conversion worker
-
 const (
 	mediaWorkers     = 2
 	mediaMaxAttempts = 3

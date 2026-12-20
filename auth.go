@@ -62,8 +62,6 @@ func randBytes(n int) []byte {
 	return b
 }
 
-// webauthn
-
 func newWebAuthn(cfg config) (*webauthn.WebAuthn, error) {
 	u, err := url.Parse(cfg.PublicURL)
 	if err != nil {
@@ -203,8 +201,6 @@ func writeJSON(w http.ResponseWriter, v any) error {
 	return serr.Wrap(json.NewEncoder(w).Encode(v))
 }
 
-// cookies and sessions
-
 func (a *app) cookie(name string, maxAge time.Duration) http.Cookie {
 	return http.Cookie{
 		Name:     name,
@@ -312,8 +308,6 @@ func allowed(u *User, acc access) bool {
 	return false
 }
 
-// sign in
-
 func (a *app) passkeyForm(action, dataAttr, optionsURL, label string) g.Node {
 	return h.Form(h.Method("post"), h.Action(action), h.Class("stack"),
 		h.Input(h.Type("hidden"), h.Name(inputJSON)),
@@ -416,8 +410,6 @@ func (a *app) signOut(w http.ResponseWriter, r *http.Request) error {
 	http.Redirect(w, r, pSignIn, http.StatusSeeOther)
 	return nil
 }
-
-// invites
 
 type inviteParams struct {
 	Username  string        // for a new user invite
@@ -629,8 +621,6 @@ func (a *app) bootstrap(ctx context.Context) error {
 	return nil
 }
 
-// settings
-
 const (
 	addPasskeyTTL   = 24 * time.Hour
 	maxPendingLinks = 5
@@ -744,8 +734,6 @@ func (a *app) settings(w http.ResponseWriter, r *http.Request) error {
 		h.Button(h.Class("btn secondary"), g.Text("Sign out"))))
 	return a.pageSimple(w, r, "Settings", backLink(pHome, "Home"), body...).Render(w)
 }
-
-// profile picture
 
 const (
 	// avatarSize is the largest accepted edge of a profile picture, in
@@ -919,8 +907,6 @@ func (a *app) settingsDevices(r *http.Request, u *User) (g.Node, error) {
 	), nil
 }
 
-// desktop app
-
 type desktopTokenKey struct{}
 
 // settingsDesktop lets the user sign in the desktop app (cmd/msgd). The
@@ -1091,8 +1077,6 @@ func (a *app) settingsLinkRevoke(w http.ResponseWriter, r *http.Request) error {
 	return a.flash(w, r, pSettings+"#devices", Flash{Kind: flashSuccess, Content: "Link revoked."})
 }
 
-// sending invites
-
 const inviteTTL = 7 * 24 * time.Hour
 
 // expiresIn describes how long until unix, in whole days rounded up.
@@ -1260,8 +1244,6 @@ func (a *app) invitesRevoke(w http.ResponseWriter, r *http.Request) error {
 	}
 	return a.flash(w, r, pInvites, Flash{Kind: flashSuccess, Content: "Invite revoked."})
 }
-
-// admin users
 
 func adminUserPath(id int64) string {
 	return pAdminUser + strconv.FormatInt(id, 10)
@@ -1447,8 +1429,7 @@ func (a *app) adminUserPasskeyDelete(w http.ResponseWriter, r *http.Request) err
 	n, err := a.db.Credentials.
 		Where(
 			ant.Eq(&Credentials.ID, id),
-			ant.Eq(&Credentials.UserID, target.ID),
-			ant.Ne(&Credentials.UserID, admin.ID)).
+			ant.Eq(&Credentials.UserID, target.ID)).
 		Delete(ctx)
 	if err != nil {
 		return serr.Wrap(err)

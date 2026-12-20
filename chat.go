@@ -39,8 +39,6 @@ func chatPath(id int64) string {
 	return pChat + strconv.FormatInt(id, 10)
 }
 
-// access
-
 // chatAccess loads a chat and decides what the user may do with it. A user
 // who may not view it gets a 404, so its existence is not revealed.
 func (a *app) chatAccess(ctx context.Context, user *User, chatID int64) (chat Chat, member bool, manage bool, err error) {
@@ -141,8 +139,6 @@ func (c *Chat) other() User {
 	}
 	return User{}
 }
-
-// live updates
 
 // hubConn is one open /events stream.
 type hubConn struct {
@@ -297,8 +293,11 @@ func newEventMessage(m *Message, viewerID int64) eventMessage {
 // their chat, author and file.
 func (a *app) messagesAfter(ctx context.Context, userID, id int64, limit int) ([]*Message, error) {
 	chats, err := ant.Pluck(ctx, a.db.Members.Where(ant.Eq(&Members.UserID, userID)), &Members.ChatID)
-	if err != nil || len(chats) == 0 {
+	if err != nil {
 		return nil, serr.Wrap(err)
+	}
+	if len(chats) == 0 {
+		return nil, nil
 	}
 	rows, err := a.db.Messages.
 		Where(
@@ -480,8 +479,6 @@ func (a *app) chatManage(r *http.Request) (chatView, error) {
 	}
 	return v, err
 }
-
-// layout
 
 // chatPage renders the two pane shell shared by home and every chat page.
 // active is nil on home.
@@ -699,8 +696,6 @@ func archiveForm(v chatView) g.Node {
 		h.Button(h.Class("btn secondary"), g.Text(label)))
 }
 
-// groups
-
 // validChatName trims a group name and checks its length.
 func validChatName(s string) (string, error) {
 	s = strings.TrimSpace(s)
@@ -730,8 +725,11 @@ func formIDs(r *http.Request, name string) ([]int64, error) {
 // not exist and users who are already members.
 func (a *app) addMembers(ctx context.Context, db *AppDB, chatID, addedBy int64, userIDs []int64) error {
 	existing, err := ant.Pluck(ctx, db.Users.Where(ant.In(&Users.ID, userIDs...)), &Users.ID)
-	if err != nil || len(existing) == 0 {
+	if err != nil {
 		return serr.Wrap(err)
+	}
+	if len(existing) == 0 {
+		return nil // all ids were unknown
 	}
 	rows := make([]*Member, len(existing))
 	for i, id := range existing {
@@ -1381,10 +1379,7 @@ func (a *app) chatMembersAdd(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		return a.addMembers(ctx, tx, v.Chat.ID, v.User.ID, ids)
-	})
-	if err != nil {
+	if err := a.addMembers(ctx, a.db, v.Chat.ID, v.User.ID, ids); err != nil {
 		return err
 	}
 	a.notifyChat(ctx, v.Chat.ID)
@@ -1423,8 +1418,6 @@ func (a *app) chatMembersRemove(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// direct messages
-
 func dmKey(a, b int64) string {
 	return fmt.Sprintf("%d:%d", min(a, b), max(a, b))
 }
@@ -1439,8 +1432,11 @@ func (a *app) startDM(ctx context.Context, userID, otherID int64) (chat Chat, cr
 		// created it first.
 		var err error
 		c, created, err = tx.Chats.FirstOrCreate(ctx, c, ant.Eq(&Chats.DMKey, &key))
-		if err != nil || !created {
+		if err != nil {
 			return serr.Wrap(err)
+		}
+		if !created {
+			return nil // a concurrent request created it, members included
 		}
 		return a.addMembers(ctx, tx, c.ID, userID, []int64{userID, otherID})
 	})
@@ -1499,8 +1495,6 @@ func (a *app) dmPost(w http.ResponseWriter, r *http.Request) error {
 	http.Redirect(w, r, chatPath(chat.ID), http.StatusSeeOther)
 	return nil
 }
-
-// editing and deleting
 
 func messagePath(chatID, msgID int64) string {
 	return fmt.Sprintf("%s/m/%d", chatPath(chatID), msgID)
@@ -1703,8 +1697,6 @@ func (a *app) deleteMessage(ctx context.Context, chat Chat, msg Message) error {
 	a.notifyChat(ctx, chat.ID)
 	return nil
 }
-
-// reactions
 
 // reactionPalette is the fixed list of emoji a message can be reacted with,
 // in the order they are shown.
