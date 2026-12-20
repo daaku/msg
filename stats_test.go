@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -83,14 +84,12 @@ func statsSnapshot(t *testing.T, ta *testApp) map[string]int64 {
 		[]string{"messages_sent", "images_uploaded", "videos_uploaded", "files_uploaded",
 			"bytes_uploaded", "bytes_downloaded", "pushes_sent", "pushes_opened", "invites_sent"},
 		func(first any) string { return "user " + first.(string) })
-	for k, v := range scanStats(t, query(t, ta,
+	maps.Copy(out, scanStats(t, query(t, ta,
 		`SELECT chat_id, images_uploaded, videos_uploaded, files_uploaded,
 		 bytes_uploaded, bytes_downloaded FROM chat_stats`),
 		[]string{"images_uploaded", "videos_uploaded", "files_uploaded",
 			"bytes_uploaded", "bytes_downloaded"},
-		func(first any) string { return fmt.Sprintf("chat %d", first.(int64)) }) {
-		out[k] = v
-	}
+		func(first any) string { return fmt.Sprintf("chat %d", first.(int64)) }))
 	return out
 }
 
