@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/daaku/serr"
-	"github.com/skudra-go/ant"
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
 )
@@ -178,33 +177,15 @@ type watchChat struct {
 func (a *app) watchChats(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	user := userFrom(ctx)
-	chats, err := a.db.Chats.
-		Where(
-			ant.Has(
-				&Chats.Members,
-				ant.Eq(&Members.UserID, user.ID),
-				ant.Eq(&Members.Archived, false))).
-		Include(&Chats.Members, func(q *ant.Query[Member]) *ant.Query[Member] {
-			return q.
-				Where(
-					ant.Ne(&Members.UserID, user.ID),
-					ant.HasOne(&Members.Chat, ant.Eq(&Chats.IsDM, true))).
-				IncludeOne(&Members.User)
-		}).
-		IncludeOne(&Chats.Last, func(q *ant.Query[Message]) *ant.Query[Message] {
-			return q.IncludeOne(&Messages.File)
-		}).
-		OrderByDesc(&Chats.LastMessageAt).
-		ThenByDesc(&Chats.ID).
-		All(ctx)
+	chats, err := a.q.ChatsForUser(ctx, ChatsForUserParams{UserID: user.ID, Archived: false})
 	if err != nil {
 		return serr.Wrap(err)
 	}
 	out := make([]watchChat, 0, len(chats))
 	for _, c := range chats {
-		wc := watchChat{ID: c.ID, Title: a.chatTitle(*c, user, c.other().Username)}
-		if c.Last != nil {
-			wc.Last, wc.At = lastSnippet(c.Last), c.Last.CreatedAt.Unix()
+		wc := watchChat{ID: c.Chat.ID, Title: a.chatTitle(c.Chat, user, c.Other)}
+		if c.LastCreatedAt > 0 {
+			wc.Last, wc.At = chatSnippet(c), c.LastCreatedAt
 		}
 		out = append(out, wc)
 	}
@@ -230,33 +211,43 @@ func (a *app) watchChatView(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	rows, err := a.db.Messages.
-		Where(
-			ant.Eq(&Messages.ChatID, v.Chat.ID),
-			ant.Or(
-				ant.Eq(&Messages.FileID, nil),
-				ant.HasOne(&Messages.File, ant.Eq(&Files.Kind, kindAudio)))).
-		IncludeOne(&Messages.User).
-		IncludeOne(&Messages.File).
-		OrderByDesc(&Messages.ID).
-		Limit(watchPage).
-		All(ctx)
+	rows, err := a.q.WatchMessages(ctx, WatchMessagesParams{ChatID: v.Chat.ID, Limit: watchPage})
 	if err != nil {
 		return serr.Wrap(err)
 	}
 	slices.Reverse(rows)
+	// Attach the voice files, if any, in one query.
+	var fileIDs []int64
+	for _, r := range rows {
+		if r.Message.FileID != nil {
+			fileIDs = append(fileIDs, *r.Message.FileID)
+		}
+	}
+	files := map[int64]File{}
+	if len(fileIDs) > 0 {
+		fs, err := a.q.FilesByIDs(ctx, fileIDs)
+		if err != nil {
+			return serr.Wrap(err)
+		}
+		for _, f := range fs {
+			files[f.ID] = f
+		}
+	}
 	out := make([]watchMessage, 0, len(rows))
-	for _, m := range rows {
-		wm := watchMessage{ID: m.ID, From: m.User.Username, Mine: m.UserID == v.User.ID,
-			At: m.CreatedAt.Unix(), Text: m.Body}
-		if f := m.File; f != nil {
-			switch f.Status {
-			case statusReady:
-				wm.Voice, wm.Duration = filePath(f.ID, "c"), f.Duration
-			case statusFailed:
-				wm.Text = "Voice message failed"
-			default:
-				wm.Pending = true
+	for _, r := range rows {
+		m := r.Message
+		wm := watchMessage{ID: m.ID, From: r.Author, Mine: m.UserID == v.User.ID,
+			At: m.CreatedAt, Text: m.Body}
+		if m.FileID != nil {
+			if f, ok := files[*m.FileID]; ok {
+				switch f.Status {
+				case statusReady:
+					wm.Voice, wm.Duration = filePath(f.ID, "c"), f.Duration
+				case statusFailed:
+					wm.Text = "Voice message failed"
+				default:
+					wm.Pending = true
+				}
 			}
 		}
 		out = append(out, wm)

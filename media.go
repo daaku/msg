@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,8 +26,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"database/sql"
 	"github.com/daaku/serr"
-	"github.com/skudra-go/ant"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 	g "maragu.dev/gomponents"
@@ -52,9 +53,9 @@ const (
 // previews.status. Distinct types keep a kind from being compared with a
 // status, or a file's status with a preview's.
 type (
-	fileKind      string
-	fileStatus    string
-	previewStatus string
+	fileKind      = string
+	fileStatus    = string
+	previewStatus = string
 )
 
 const (
@@ -273,17 +274,12 @@ func (a *app) uploadInit(r *http.Request, in uploadInitIn) (any, error) {
 	if in.Voice {
 		kind = kindAudio
 	}
-	file := &File{
-		ChatID:   chat.ID,
-		UserID:   user.ID,
-		Kind:     kind,
-		Status:   statusUploading,
-		Name:     name,
-		S3Prefix: prefix,
-		UploadID: uploadID,
-		Size:     in.Size,
-	}
-	if err := a.db.Files.Insert(ctx, file); err != nil {
+	file, err := a.q.FileCreate(ctx, FileCreateParams{
+		ChatID: chat.ID, UserID: user.ID, Kind: kind, Status: statusUploading,
+		Name: name, S3Prefix: prefix, UploadID: uploadID, Size: in.Size,
+		CreatedAt: ts(a.now()),
+	})
+	if err != nil {
 		_ = a.s3.abortMultipart(context.WithoutCancel(ctx), key, uploadID)
 		return nil, serr.Wrap(err)
 	}
@@ -308,11 +304,7 @@ func (a *app) dropUpload(ctx context.Context, f File) {
 	if err := a.s3.abortMultipart(ctx, fileKey(f, "original"), f.UploadID); err != nil {
 		fmt.Fprintf(os.Stderr, "abort upload %d: %v\n", f.ID, err)
 	}
-	_, err := a.db.Files.
-		Where(
-			ant.Eq(&Files.ID, f.ID),
-			ant.Eq(&Files.Status, statusUploading)).
-		Delete(ctx)
+	_, err := a.q.FileDeleteUploading(ctx, f.ID)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "delete upload %d: %v\n", f.ID, err)
 	}
@@ -387,16 +379,10 @@ func (a *app) uploadComplete(r *http.Request, in uploadFileIn) (any, error) {
 		status = statusPending
 	}
 
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		n, err := tx.Files.
-			Where(
-				ant.Eq(&Files.ID, file.ID),
-				ant.Eq(&Files.Status, statusUploading)).
-			Update(
-				ctx,
-				ant.Set(&Files.Kind, kind),
-				ant.Set(&Files.Status, status),
-				ant.Set(&Files.UploadID, ""))
+	err = a.tx(ctx, func(q *Queries) error {
+		n, err := q.FileCompleteUpload(ctx, FileCompleteUploadParams{
+			ID: file.ID, Kind: kind, Status: status,
+		})
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -413,10 +399,10 @@ func (a *app) uploadComplete(r *http.Request, in uploadFileIn) (any, error) {
 		default:
 			us.FilesUploaded, chatStats.FilesUploaded = 1, 1
 		}
-		if err := a.statUser(ctx, tx, us); err != nil {
+		if err := a.statUser(ctx, q, us); err != nil {
 			return err
 		}
-		return a.statChat(ctx, tx, chatStats)
+		return a.statChat(ctx, q, chatStats)
 	})
 	if err != nil {
 		return nil, err
@@ -440,16 +426,15 @@ func (a *app) uploadAbort(r *http.Request, in uploadFileIn) (any, error) {
 
 // uploading loads a file the signed in user is still uploading.
 func (a *app) uploading(ctx context.Context, id int64) (*File, error) {
-	f, err := a.db.Files.
-		Where(
-			ant.Eq(&Files.ID, id),
-			ant.Eq(&Files.UserID, userFrom(ctx).ID),
-			ant.Eq(&Files.Status, statusUploading)).
-		Single(ctx)
-	if errors.Is(err, ant.ErrNotFound) {
+	f, err := a.q.FileByID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil &&
+		(f.UserID != userFrom(ctx).ID || f.Status != statusUploading)) {
 		return nil, errNotFound
 	}
-	return f, serr.Wrap(err)
+	if err != nil {
+		return nil, serr.Wrap(err)
+	}
+	return &f, nil
 }
 
 // serving
@@ -464,8 +449,8 @@ func (a *app) fileRedirect(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return errNotFound
 	}
-	file, err := a.db.Files.Find(ctx, id)
-	if errors.Is(err, ant.ErrNotFound) {
+	file, err := a.q.FileByID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
@@ -486,12 +471,12 @@ func (a *app) fileRedirect(w http.ResponseWriter, r *http.Request) error {
 	default:
 		return errNotFound
 	}
-	u, maxAge := a.s3.presignStable(fileKey(*file, variant), a.cfg.S3URLValidity)
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		if err := a.statUser(ctx, tx, UserStat{UserID: user.ID, BytesDownloaded: size}); err != nil {
+	u, maxAge := a.s3.presignStable(fileKey(file, variant), a.cfg.S3URLValidity)
+	err = a.tx(ctx, func(q *Queries) error {
+		if err := a.statUser(ctx, q, UserStat{UserID: user.ID, BytesDownloaded: size}); err != nil {
 			return err
 		}
-		return a.statChat(ctx, tx, ChatStat{ChatID: file.ChatID, BytesDownloaded: size})
+		return a.statChat(ctx, q, ChatStat{ChatID: file.ChatID, BytesDownloaded: size})
 	})
 	if err != nil {
 		return err
@@ -505,23 +490,120 @@ func filePath(id int64, variant string) string {
 	return fmt.Sprintf("%s%d/%s", pFile, id, variant)
 }
 
-// loadMessages runs q with everything a rendered message shows: its
-// author, its file, its ready preview and its reactions with their users.
-func loadMessages(ctx context.Context, q *ant.Query[Message]) ([]*Message, error) {
-	ms, err := q.
-		IncludeOne(&Messages.User).
-		IncludeOne(&Messages.File).
-		IncludeOne(&Messages.Preview, func(q *ant.Query[Preview]) *ant.Query[Preview] {
-			return q.IncludeOne(&Previews.File)
-		}).
-		Include(&Messages.Reactions, func(q *ant.Query[Reaction]) *ant.Query[Reaction] {
-			return q.
-				IncludeOne(&Reactions.User).
-				OrderBy(&Reactions.CreatedAt).
-				ThenBy(&Reactions.UserID)
-		}).
-		All(ctx)
-	return ms, serr.Wrap(err)
+// messageView is a message with what rendering shows: author, file,
+// ready preview and reactions.
+type messageView struct {
+	Message
+	Author    User
+	File      *File
+	Preview   *previewView
+	Reactions []reactionView
+}
+
+func (v *messageView) media() bool {
+	return v.File != nil && isMedia(*v.File)
+}
+
+type previewView struct {
+	Preview
+	Width, Height int64
+}
+
+type reactionView struct {
+	Reaction
+	Username string
+}
+
+// loadLatest loads the newest limit messages of a chat, oldest first.
+func (a *app) loadLatest(ctx context.Context, chatID, limit int64) ([]*messageView, error) {
+	rows, err := a.q.MessagesLatest(ctx, MessagesLatestParams{ChatID: chatID, Limit: limit})
+	if err != nil {
+		return nil, serr.Wrap(err)
+	}
+	loaded := make([]loadedMessage, 0, len(rows))
+	for _, r := range rows {
+		loaded = append(loaded, loadedMessage{Message: r.Message, Author: User{Username: r.AuthorUsername, Avatar: r.AuthorAvatar}})
+	}
+	slices.Reverse(loaded)
+	return a.assembleMessages(ctx, loaded)
+}
+
+// loadRange loads the messages from..to of a chat, oldest first.
+func (a *app) loadRange(ctx context.Context, chatID, from, to, limit int64) ([]*messageView, error) {
+	rows, err := a.q.MessagesRange(ctx, MessagesRangeParams{
+		ChatID: chatID, FromID: from, ToID: to, Limit: limit,
+	})
+	if err != nil {
+		return nil, serr.Wrap(err)
+	}
+	loaded := make([]loadedMessage, 0, len(rows))
+	for _, r := range rows {
+		loaded = append(loaded, loadedMessage{Message: r.Message, Author: User{Username: r.AuthorUsername, Avatar: r.AuthorAvatar}})
+	}
+	return a.assembleMessages(ctx, loaded)
+}
+
+// loadedMessage is a message with its author, before files, previews and
+// reactions are attached.
+type loadedMessage struct {
+	Message
+	Author User
+}
+
+// assembleMessages attaches files, ready previews and reactions to rows.
+func (a *app) assembleMessages(ctx context.Context, rows []loadedMessage) ([]*messageView, error) {
+	ids := make([]int64, 0, len(rows))
+	var fileIDs []int64
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+		if r.FileID != nil {
+			fileIDs = append(fileIDs, *r.FileID)
+		}
+	}
+	files := map[int64]File{}
+	if len(fileIDs) > 0 {
+		fs, err := a.q.FilesByIDs(ctx, fileIDs)
+		if err != nil {
+			return nil, serr.Wrap(err)
+		}
+		for _, f := range fs {
+			files[f.ID] = f
+		}
+	}
+	previews := map[int64]*previewView{}
+	if len(ids) > 0 {
+		ps, err := a.q.PreviewsForMessages(ctx, ids)
+		if err != nil {
+			return nil, serr.Wrap(err)
+		}
+		for _, pr := range ps {
+			previews[pr.Preview.MessageID] = &previewView{Preview: pr.Preview, Width: pr.Width, Height: pr.Height}
+		}
+	}
+	reactions := map[int64][]reactionView{}
+	if len(ids) > 0 {
+		rs, err := a.q.ReactionsForMessages(ctx, ids)
+		if err != nil {
+			return nil, serr.Wrap(err)
+		}
+		for _, r := range rs {
+			reactions[r.MessageID] = append(reactions[r.MessageID], reactionView{
+				Reaction: Reaction{MessageID: r.MessageID, UserID: r.UserID, Emoji: r.Emoji},
+				Username: r.Username,
+			})
+		}
+	}
+	out := make([]*messageView, 0, len(rows))
+	for _, r := range rows {
+		v := &messageView{Message: r.Message, Author: r.Author, Preview: previews[r.ID], Reactions: reactions[r.ID]}
+		if r.FileID != nil {
+			if f, ok := files[*r.FileID]; ok {
+				v.File = &f
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 // converts reports whether files of a kind are converted by the worker.
@@ -574,13 +656,13 @@ const (
 // mediaFollows reports whether rows[k] continues a run of pictures and
 // videos from rows[k-1]: it is a converted picture or video by the same
 // person, sent at most albumGap later.
-func mediaFollows(rows []*Message, k int) bool {
+func mediaFollows(rows []*messageView, k int) bool {
 	if k < 1 || k >= len(rows) {
 		return false
 	}
 	prev, m := rows[k-1], rows[k]
 	return m.media() && m.UserID == prev.UserID &&
-		m.CreatedAt.Sub(prev.CreatedAt.Time) <= albumGap
+		at(m.CreatedAt).Sub(at(prev.CreatedAt)) <= albumGap
 }
 
 // mediaPath is the page that shows the pictures and videos of the messages
@@ -603,7 +685,7 @@ func mediaThumb(f File, size int) g.Node {
 
 // albumNode is the content of an album bubble: a grid of the first few
 // pictures and videos of the run, each a link to the media page.
-func albumNode(v chatView, run []*Message, loc *time.Location) g.Node {
+func albumNode(v chatView, run []*messageView, loc *time.Location) g.Node {
 	first, last := run[0], run[len(run)-1]
 	id := fmt.Sprintf("m%d", first.ID)
 	// The bubble carries the id of its first message. The others get an
@@ -622,7 +704,7 @@ func albumNode(v chatView, run []*Message, loc *time.Location) g.Node {
 			g.If(more, h.Span(h.Class("album-more"), g.Textf("+%d", len(run)-albumShown))),
 			g.If(f.Kind == kindVideo && !more, h.Span(h.Class("album-play"), icon("play")))))
 	}
-	at := last.CreatedAt.In(loc)
+	at := at(last.CreatedAt).In(loc)
 	return g.Group{anchors,
 		h.Div(h.ID(id+"-album"), h.Class("msg-media album"), cells,
 			h.Div(h.ID(id+"-meta"), h.Class("msg-meta"),
@@ -646,13 +728,7 @@ func (a *app) chatMedia(w http.ResponseWriter, r *http.Request) error {
 		return errNotFound
 	}
 	// one more than a chat page can hold, to notice a longer range
-	rows, err := loadMessages(
-		ctx,
-		a.db.Messages.
-			Scope(inChat(v.Chat.ID)).
-			Where(ant.Between(&Messages.ID, from, to)).
-			OrderBy(&Messages.ID).
-			Limit(maxPage+1))
+	rows, err := a.loadRange(ctx, v.Chat.ID, from, to, maxPage+1)
 	if err != nil {
 		return err
 	}
@@ -711,7 +787,7 @@ func (a *app) chatMedia(w http.ResponseWriter, r *http.Request) error {
 			mediaThumb(tf, 64),
 			g.If(tf.Kind == kindVideo, h.Span(h.Class("album-play"), icon("play")))))
 	}
-	at := m.CreatedAt.Time
+	at := at(m.CreatedAt)
 	return a.chatPage(w, r, v.User, &v.Chat, h.Div(h.ID("gallery"), h.Class("gallery"),
 		// The chat's own header, with the back link always shown. ?m= shows
 		// enough of the chat to hold the album and jumps to it.
@@ -726,9 +802,9 @@ func (a *app) chatMedia(w http.ResponseWriter, r *http.Request) error {
 			step("gallery-next", "Next", "right", cur+1)),
 		h.Div(h.ID("gallery-bar"), h.Class("gallery-bar"),
 			h.Span(h.ID("gallery-caption"), h.Class("muted"),
-				g.Text(m.User.Username+" · "), h.Time(h.DateTime(at.UTC().Format(time.RFC3339)), g.Text(fmtTime(at, loc)))),
-			a.reactionChips(v, *m, reactionGroups(v.User.ID, m.Reactions)),
-			a.messageMenu(v, *m)),
+				g.Text(m.Author.Username+" · "), h.Time(h.DateTime(at.UTC().Format(time.RFC3339)), g.Text(fmtTime(at, loc)))),
+			a.reactionChips(v, m.Message, reactionGroups(v.User.ID, m.Reactions)),
+			a.messageMenu(v, m.Message)),
 		h.Nav(h.ID("gallery-strip"), h.Class("gallery-strip"), h.Aria("label", "All pictures and videos"), thumbs)))
 }
 
@@ -779,7 +855,7 @@ func uploadKind(f File) fileKind {
 // uploadNodes are the placeholders for the viewer's own uploads into the
 // chat that have not finished, after the newest message. Only the uploader
 // sees them. first gives the first one the tail of a new run.
-func uploadNodes(files []*File, first bool) g.Node {
+func uploadNodes(files []File, first bool) g.Node {
 	var nodes g.Group
 	for i, f := range files {
 		class := "msg mine msg-upload"
@@ -788,7 +864,7 @@ func uploadNodes(files []*File, first bool) g.Node {
 		}
 		nodes = append(nodes, h.Article(h.ID(fmt.Sprintf("u%d", f.ID)), h.Class(class),
 			h.Aria("busy", "true"),
-			h.Div(h.Class("msg-file"), uploadingNode(*f))))
+			h.Div(h.Class("msg-file"), uploadingNode(f))))
 	}
 	return nodes
 }
@@ -860,8 +936,8 @@ func fileDownload(f File) g.Node {
 
 // deleteFile removes a file row and then its objects. The database is the
 // source of truth: an S3 failure is logged and leaves a harmless orphan.
-func (a *app) deleteFile(ctx context.Context, db *AppDB, f File) (cleanup func(), err error) {
-	if err := db.Files.DeleteByID(ctx, f.ID); err != nil {
+func (a *app) deleteFile(ctx context.Context, q *Queries, f File) (cleanup func(), err error) {
+	if err := q.FileDelete(ctx, f.ID); err != nil {
 		return nil, serr.Wrap(err)
 	}
 	return func() {
@@ -876,19 +952,14 @@ func (a *app) deleteFile(ctx context.Context, db *AppDB, f File) (cleanup func()
 
 // cleanStaleUploads drops uploads that were started but never finished.
 func (a *app) cleanStaleUploads(ctx context.Context) {
-	files, err := a.db.Files.
-		Where(
-			ant.Eq(&Files.Status, statusUploading),
-			ant.Lt(&Files.CreatedAt, ant.UnixTime{Time: a.now().Add(-staleUploadAge)})).
-		OrderBy(&Files.ID).
-		All(ctx)
+	files, err := a.q.FilesStaleUploads(ctx, ts(a.now().Add(-staleUploadAge)))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "stale uploads: %+v\n", serr.Wrap(err))
 		return
 	}
 	for _, f := range files {
 		unlock := a.lockFile(f.ID)
-		a.dropUpload(ctx, *f)
+		a.dropUpload(ctx, f)
 		unlock()
 	}
 }
@@ -1255,12 +1326,8 @@ func (a *app) processFile(ctx context.Context, f File) error {
 	}
 
 	// store the outputs
-	ready := []ant.Assignment{
-		ant.Set(&Files.Status, statusReady),
-		ant.Set(&Files.Width, int64(res.width)),
-		ant.Set(&Files.Height, int64(res.height)),
-		ant.Set(&Files.Duration, int64(res.duration)),
-	}
+	var convType, posterType string
+	var convSize, posterSize int64
 	var stored []string
 	removeStored := func() {
 		for _, key := range stored {
@@ -1291,18 +1358,16 @@ func (a *app) processFile(ctx context.Context, f File) error {
 			return serr.Wrap(err)
 		}
 		if out.variant == "poster" {
-			ready = append(ready, ant.Set(&Files.PosterType, out.contentType),
-				ant.Set(&Files.PosterSize, stat.Size()))
+			posterType, posterSize = out.contentType, stat.Size()
 		} else {
-			ready = append(ready, ant.Set(&Files.ConvType, out.contentType),
-				ant.Set(&Files.ConvSize, stat.Size()))
+			convType, convSize = out.contentType, stat.Size()
 		}
 	}
-	changed, err := a.db.Files.
-		Where(
-			ant.Eq(&Files.ID, f.ID),
-			ant.Eq(&Files.Status, statusProcessing)).
-		Update(ctx, ready...)
+	changed, err := a.q.FileSetReady(ctx, FileSetReadyParams{
+		ID: f.ID, ConvType: convType, ConvSize: convSize,
+		PosterType: posterType, PosterSize: posterSize,
+		Width: int64(res.width), Height: int64(res.height), Duration: int64(res.duration),
+	})
 	if err != nil {
 		removeStored()
 		return serr.Wrap(err)
@@ -1319,26 +1384,16 @@ func (a *app) processFile(ctx context.Context, f File) error {
 // mediaOnce claims and processes one pending file. It reports whether there
 // was one.
 func (a *app) mediaOnce(ctx context.Context) bool {
-	claimed, err := a.db.Files.
-		Where(
-			ant.Eq(&Files.Status, statusPending),
-			ant.In(&Files.Kind, kindImage, kindVideo, kindAudio)).
-		OrderBy(&Files.ID).
-		Limit(1).
-		UpdateReturning(
-			ctx,
-			ant.Set(&Files.Status, statusProcessing),
-			ant.Inc(&Files.Attempts, 1))
+	f, err := a.q.FileClaim(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "media claim: %+v\n", serr.Wrap(err))
 		}
 		return false
 	}
-	if len(claimed) == 0 {
-		return false
-	}
-	f := *claimed[0]
 	err = a.processFile(ctx, f)
 	if err == nil {
 		return true
@@ -1353,11 +1408,7 @@ func (a *app) mediaOnce(ctx context.Context) bool {
 		status = statusPending
 	}
 	fmt.Fprintf(os.Stderr, "media file %d (attempt %d, now %s): %v\n", f.ID, f.Attempts, status, err)
-	_, err = a.db.Files.
-		Where(
-			ant.Eq(&Files.ID, f.ID),
-			ant.Eq(&Files.Status, statusProcessing)).
-		Update(ctx, ant.Set(&Files.Status, status))
+	_, err = a.q.FileSetStatus(ctx, FileSetStatusParams{ID: f.ID, Status: status})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "media file %d: %+v\n", f.ID, serr.Wrap(err))
 	}
@@ -1369,10 +1420,7 @@ func (a *app) mediaOnce(ctx context.Context) bool {
 
 // resetProcessing puts back the files a stopped worker was converting.
 func (a *app) resetProcessing(ctx context.Context) error {
-	_, err := a.db.Files.
-		Where(ant.Eq(&Files.Status, statusProcessing)).
-		Update(ctx, ant.Set(&Files.Status, statusPending))
-	return serr.Wrap(err)
+	return serr.Wrap(a.q.FilesResetProcessing(ctx))
 }
 
 // startMedia recovers from a previous run and starts the workers.
@@ -1741,7 +1789,7 @@ func (a *app) processPreview(ctx context.Context, p Preview) {
 			fmt.Fprintf(os.Stderr, "preview for message %d (%s): %v\n", p.MessageID, host, withoutURL(err))
 		}
 	}
-	msg, err := a.db.Messages.Find(ctx, p.MessageID)
+	msg, err := a.q.MessageByID(ctx, p.MessageID)
 	if err != nil {
 		return // deleted meanwhile
 	}
@@ -1765,39 +1813,25 @@ func (a *app) processPreview(ctx context.Context, p Preview) {
 		fail(errors.New("nothing to show"))
 		return
 	}
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
+	err = a.tx(ctx, func(q *Queries) error {
 		var fileID *int64
 		if img != nil {
-			f := &File{
-				ChatID:   msg.ChatID,
-				UserID:   msg.UserID,
-				Kind:     kindPreview,
-				Status:   statusReady,
-				Name:     "preview",
-				S3Prefix: img.prefix,
-				ConvType: img.contentType,
-				ConvSize: img.size,
-				Width:    int64(img.width),
-				Height:   int64(img.height),
-			}
-			if err := tx.Files.Insert(ctx, f); err != nil {
+			f, err := q.FileCreatePreview(ctx, FileCreatePreviewParams{
+				ChatID: msg.ChatID, UserID: msg.UserID, S3Prefix: img.prefix,
+				ConvType: img.contentType, ConvSize: img.size,
+				Width: int64(img.width), Height: int64(img.height),
+				CreatedAt: ts(a.now()),
+			})
+			if err != nil {
 				return serr.Wrap(err)
 			}
-			fileID = &f.ID
+			fileID = new(f.ID)
 		}
 		// A claimed preview is failed until it is ready, see previewOnce.
-		n, err := tx.Previews.
-			Where(
-				ant.Eq(&Previews.MessageID, p.MessageID),
-				ant.Eq(&Previews.URL, p.URL),
-				ant.Eq(&Previews.Status, previewFailed)).
-			Update(
-				ctx,
-				ant.Set(&Previews.Status, previewReady),
-				ant.Set(&Previews.Title, data.Title),
-				ant.Set(&Previews.Description, data.Description),
-				ant.Set(&Previews.SiteName, data.SiteName),
-				ant.Set(&Previews.FileID, fileID))
+		n, err := q.PreviewSetReady(ctx, PreviewSetReadyParams{
+			MessageID: p.MessageID, URL: p.URL, Title: data.Title,
+			Description: data.Description, SiteName: data.SiteName, FileID: fileID,
+		})
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -1822,21 +1856,17 @@ func (a *app) processPreview(ctx context.Context, p Preview) {
 func (a *app) previewOnce(ctx context.Context) bool {
 	// A preview is tried once: claiming it marks it failed, and success
 	// later marks it ready. A crash in between leaves it failed.
-	claimed, err := a.db.Previews.
-		Where(ant.Eq(&Previews.Status, previewPending)).
-		OrderBy(&Previews.MessageID).
-		Limit(1).
-		UpdateReturning(ctx, ant.Set(&Previews.Status, previewFailed))
+	claimed, err := a.q.PreviewClaim(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "preview claim: %+v\n", serr.Wrap(err))
 		}
 		return false
 	}
-	if len(claimed) == 0 {
-		return false
-	}
-	a.processPreview(ctx, *claimed[0])
+	a.processPreview(ctx, claimed)
 	return true
 }
 
@@ -1874,10 +1904,8 @@ func (a *app) requestPreview(ctx context.Context, msg Message) {
 	if _, err := checkPreviewURL(u); err != nil {
 		return
 	}
-	err := a.db.Previews.Insert(ctx, &Preview{
-		MessageID: msg.ID,
-		URL:       u,
-		Status:    previewPending,
+	err := a.q.PreviewCreate(ctx, PreviewCreateParams{
+		MessageID: msg.ID, URL: u, CreatedAt: ts(a.now()),
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "preview create: %+v\n", serr.Wrap(err))
@@ -1888,40 +1916,42 @@ func (a *app) requestPreview(ctx context.Context, msg Message) {
 
 // dropPreview removes a message's preview and its image, inside tx. The
 // returned cleanup deletes the image object and must run after commit.
-func (a *app) dropPreview(ctx context.Context, tx *AppDB, messageID int64) (cleanup func(), err error) {
+func (a *app) dropPreview(ctx context.Context, q *Queries, messageID int64) (cleanup func(), err error) {
 	cleanup = func() {}
-	p, err := tx.Previews.
-		IncludeOne(&Previews.File).
-		Find(ctx, messageID)
-	if errors.Is(err, ant.ErrNotFound) {
+	p, err := q.PreviewByMessage(ctx, messageID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return cleanup, nil
 	}
 	if err != nil {
 		return cleanup, serr.Wrap(err)
 	}
-	if err := tx.Previews.DeleteByID(ctx, messageID); err != nil {
+	if err := q.PreviewDelete(ctx, messageID); err != nil {
 		return cleanup, serr.Wrap(err)
 	}
-	if p.File == nil {
+	if p.FileID == nil {
 		return cleanup, nil
 	}
-	return a.deleteFile(ctx, tx, *p.File)
+	f, err := q.FileByID(ctx, *p.FileID)
+	if err != nil {
+		return cleanup, serr.Wrap(err)
+	}
+	return a.deleteFile(ctx, q, f)
 }
 
 // refreshPreview brings the preview in line with an edited message.
 func (a *app) refreshPreview(ctx context.Context, msg Message) {
 	cleanup := func() {}
 	changed := false
-	err := a.db.Tx(ctx, func(tx *AppDB) error {
-		p, err := tx.Previews.Find(ctx, msg.ID)
+	err := a.tx(ctx, func(q *Queries) error {
+		p, err := q.PreviewByMessage(ctx, msg.ID)
 		if err == nil && p.URL == firstURL(msg.Body) {
 			return nil
 		}
-		if err != nil && !errors.Is(err, ant.ErrNotFound) {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return serr.Wrap(err)
 		}
 		changed = true
-		cleanup, err = a.dropPreview(ctx, tx, msg.ID)
+		cleanup, err = a.dropPreview(ctx, q, msg.ID)
 		return err
 	})
 	if err != nil {
@@ -1936,12 +1966,12 @@ func (a *app) refreshPreview(ctx context.Context, msg Message) {
 
 // previewNode renders a ready preview card. The link is the URL from the
 // message, never anything taken from the fetched page.
-func previewNode(id string, p *Preview) g.Node {
+func previewNode(id string, p *previewView) g.Node {
 	var img g.Node
-	if f := p.File; f != nil && f.Width > 0 {
-		img = h.Img(h.ID(fmt.Sprintf("f%d", f.ID)),
-			h.Src(filePath(f.ID, "c")),
-			h.Width(strconv.FormatInt(f.Width, 10)), h.Height(strconv.FormatInt(f.Height, 10)),
+	if p.FileID != nil && p.Width > 0 {
+		img = h.Img(h.ID(fmt.Sprintf("f%d", *p.FileID)),
+			h.Src(filePath(*p.FileID, "c")),
+			h.Width(strconv.FormatInt(p.Width, 10)), h.Height(strconv.FormatInt(p.Height, 10)),
 			h.Alt(""), h.Loading("lazy"), g.Attr("decoding", "async"))
 	}
 	return h.A(h.ID(id+"-preview"), h.Class("preview"), h.Href(p.URL),

@@ -15,9 +15,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"database/sql"
 	"github.com/daaku/serr"
 	"github.com/daaku/webpush"
-	"github.com/skudra-go/ant"
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
 )
@@ -125,19 +125,10 @@ func (a *app) pushSubscribe(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return serr.Wrap(err)
 	}
-	_, err = a.db.PushSubscriptions.Upsert(
-		r.Context(),
-		&PushSubscription{
-			UserID:       user.ID,
-			Endpoint:     s.Endpoint,
-			Subscription: stored,
-			Label:        deviceLabel(r),
-		},
-		ant.OnConflict(&PushSubscriptions.Endpoint).
-			DoUpdate(
-				ant.F(&PushSubscriptions.UserID),
-				ant.F(&PushSubscriptions.Subscription),
-				ant.F(&PushSubscriptions.Label)))
+	err = a.q.PushSubUpsert(r.Context(), PushSubUpsertParams{
+		UserID: user.ID, Endpoint: s.Endpoint, Subscription: stored,
+		Label: deviceLabel(r), CreatedAt: ts(a.now()),
+	})
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -153,11 +144,7 @@ func (a *app) pushUnsubscribe(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	n, err := a.db.PushSubscriptions.
-		Where(
-			ant.Eq(&PushSubscriptions.ID, id),
-			ant.Eq(&PushSubscriptions.UserID, user.ID)).
-		Delete(r.Context())
+	n, err := a.q.PushSubDelete(r.Context(), PushSubDeleteParams{ID: id, UserID: user.ID})
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -174,7 +161,7 @@ func (a *app) pushUnsubscribe(w http.ResponseWriter, r *http.Request) error {
 // posts it.
 func (a *app) pushOpened(w http.ResponseWriter, r *http.Request) error {
 	user := userFrom(r.Context())
-	if err := a.statUser(r.Context(), a.db, UserStat{UserID: user.ID, PushesOpened: 1}); err != nil {
+	if err := a.statUser(r.Context(), a.q, UserStat{UserID: user.ID, PushesOpened: 1}); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -198,7 +185,7 @@ func (a *app) settingsNotifications(r *http.Request, u *User) (g.Node, error) {
 	}
 	list := h.P(h.Class("muted"), g.Text("No devices get notifications."))
 	if len(subs) > 0 {
-		list = h.Ul(h.ID("push-subs"), h.Class("list"), g.Map(subs, func(s *PushSubscription) g.Node {
+		list = h.Ul(h.ID("push-subs"), h.Class("list"), g.Map(subs, func(s PushSubscription) g.Node {
 			return h.Li(h.ID(fmt.Sprintf("push-sub-%d", s.ID)), h.Class("row"),
 				h.Div(h.Class("stack-tight"),
 					h.Strong(g.Text(s.Label)),
@@ -237,18 +224,9 @@ type pushPayloadData struct {
 	URL string `json:"url"`
 }
 
-// withPushData loads what a notification shows about a message: its
-// chat, its author and its file.
-func withPushData(q *ant.Query[Message]) *ant.Query[Message] {
-	return q.
-		IncludeOne(&Messages.Chat).
-		IncludeOne(&Messages.User).
-		IncludeOne(&Messages.File)
-}
-
-// pushSnippet describes a message loaded withPushData in a notification:
-// the start of its text, or what kind of file it is.
-func pushSnippet(msg *Message) string {
+// pushSnippet describes a message in a notification: the start of its
+// text, or what kind of file it is.
+func pushSnippet(msg fullMessage) string {
 	if f := msg.File; f != nil {
 		return fileSnippet(f.Kind, f.Name)
 	}
@@ -260,21 +238,19 @@ func pushSnippet(msg *Message) string {
 
 // messagePayload is the notification for a new message.
 func (a *app) messagePayload(ctx context.Context, id int64) ([]byte, error) {
-	msg, err := a.db.Messages.
-		Scope(withPushData).
-		Find(ctx, id)
+	d, err := a.loadFullMessage(ctx, id)
 	if err != nil {
-		return nil, serr.Wrap(err)
+		return nil, err
 	}
-	chat, author, text := msg.Chat, msg.User.Username, pushSnippet(msg)
+	text := pushSnippet(d)
 	p := pushPayload{
-		Title: chat.Name,
-		Body:  author + ": " + text,
-		Tag:   fmt.Sprintf("chat-%d", chat.ID),
-		Data:  pushPayloadData{URL: chatPath(chat.ID)},
+		Title: d.Chat.Name,
+		Body:  d.Author.Username + ": " + text,
+		Tag:   fmt.Sprintf("chat-%d", d.Chat.ID),
+		Data:  pushPayloadData{URL: chatPath(d.Chat.ID)},
 	}
-	if chat.IsDM {
-		p.Title, p.Body = author, text
+	if d.Chat.IsDM {
+		p.Title, p.Body = d.Author.Username, text
 	}
 	b, err := json.Marshal(p)
 	return b, serr.Wrap(err)
@@ -333,12 +309,8 @@ func (a *app) pushTo(userID int64, payload []byte) {
 }
 
 // pushSubsOf returns the push subscriptions of the given users.
-func (a *app) pushSubsOf(ctx context.Context, userIDs ...int64) ([]*PushSubscription, error) {
-	subs, err := a.db.PushSubscriptions.
-		Where(ant.In(&PushSubscriptions.UserID, userIDs...)).
-		OrderBy(&PushSubscriptions.ID).
-		All(ctx)
-	return subs, serr.Wrap(err)
+func (a *app) pushSubsOf(ctx context.Context, userIDs ...int64) ([]PushSubscription, error) {
+	return a.q.PushSubsByUsers(ctx, userIDs)
 }
 
 // pushSubs sends payload to each subscription in the background, at most
@@ -346,7 +318,7 @@ func (a *app) pushSubsOf(ctx context.Context, userIDs ...int64) ([]*PushSubscrip
 // for the subscription's user. A subscription the push service says is gone
 // for good, or one that cannot be read, is deleted. Other failures are
 // logged and not retried.
-func (a *app) pushSubs(subs []*PushSubscription, payload []byte) {
+func (a *app) pushSubs(subs []PushSubscription, payload []byte) {
 	for _, row := range subs {
 		a.bg.Go(func() {
 			select {
@@ -383,15 +355,15 @@ func (a *app) pushSubs(subs []*PushSubscription, payload []byte) {
 				fmt.Fprintf(os.Stderr, "push to %s failed%s\n", host, status)
 				return
 			}
-			if err := a.statUser(ctx, a.db, UserStat{UserID: row.UserID, PushesSent: 1}); err != nil {
+			if err := a.statUser(ctx, a.q, UserStat{UserID: row.UserID, PushesSent: 1}); err != nil {
 				fmt.Fprintf(os.Stderr, "push stat: %+v\n", err)
 			}
 		})
 	}
 }
 
-func (a *app) dropSub(ctx context.Context, row *PushSubscription) {
-	if err := a.db.PushSubscriptions.DeleteByID(ctx, row.ID); err != nil {
+func (a *app) dropSub(ctx context.Context, row PushSubscription) {
+	if err := a.q.PushSubDeleteByID(ctx, row.ID); err != nil {
 		fmt.Fprintf(os.Stderr, "delete push subscription %d: %+v\n", row.ID, serr.Wrap(err))
 	}
 }
@@ -453,30 +425,29 @@ type snoozeView struct {
 
 // snoozesFor loads the viewer's snoozes on the rendered messages and whether
 // they can get a reminder at all, with one query each.
-func (a *app) snoozesFor(ctx context.Context, userID int64, rows []*Message, loc *time.Location) (snoozeView, error) {
+func (a *app) snoozesFor(ctx context.Context, userID int64, rows []*messageView, loc *time.Location) (snoozeView, error) {
 	sv := snoozeView{due: map[int64]string{}}
 	var err error
-	sv.hasPush, err = a.db.PushSubscriptions.
-		Where(ant.Eq(&PushSubscriptions.UserID, userID)).
-		Exists(ctx)
+	n, err := a.q.PushSubCountByUser(ctx, userID)
 	if err != nil {
 		return sv, serr.Wrap(err)
 	}
-	ids := make([]int64, len(rows))
-	for i, m := range rows {
-		ids[i] = m.ID
-	}
-	snoozes, err := a.db.Snoozes.
-		Where(
-			ant.Eq(&Snoozes.UserID, userID),
-			ant.In(&Snoozes.MessageID, ids...)).
-		All(ctx)
-	if err != nil {
-		return sv, serr.Wrap(err)
-	}
-	now := a.now()
-	for _, s := range snoozes {
-		sv.due[s.MessageID] = fmtDue(s.DueAt.Time, now, loc)
+	sv.hasPush = n > 0
+	if len(rows) > 0 {
+		ids := make([]int64, 0, len(rows))
+		for _, m := range rows {
+			ids = append(ids, m.ID)
+		}
+		snoozes, err := a.q.SnoozesForUserMessages(ctx, SnoozesForUserMessagesParams{
+			UserID: userID, Ids: ids,
+		})
+		if err != nil {
+			return sv, serr.Wrap(err)
+		}
+		now := a.now()
+		for _, s := range snoozes {
+			sv.due[s.MessageID] = fmtDue(at(s.DueAt), now, loc)
+		}
 	}
 	return sv, nil
 }
@@ -537,18 +508,10 @@ func (a *app) messageSnooze(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return httpErr(http.StatusBadRequest, "Unknown reminder time.")
 	}
-	_, err = a.db.Snoozes.Upsert(
-		r.Context(),
-		&Snooze{
-			MessageID: m.ID,
-			UserID:    v.User.ID,
-			DueAt:     unixTime(due),
-		},
-		ant.OnConflict(&Snoozes.MessageID).
-			And(ant.F(&Snoozes.UserID)).
-			DoUpdate(
-				ant.F(&Snoozes.DueAt),
-				ant.F(&Snoozes.CreatedAt)))
+	err = a.q.SnoozeUpsert(r.Context(), SnoozeUpsertParams{
+		MessageID: m.ID, UserID: v.User.ID,
+		DueAt: ts(due), CreatedAt: ts(a.now()),
+	})
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -562,11 +525,9 @@ func (a *app) messageUnsnooze(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.db.Snoozes.
-		Where(
-			ant.Eq(&Snoozes.MessageID, m.ID),
-			ant.Eq(&Snoozes.UserID, v.User.ID)).
-		Delete(r.Context())
+	err = a.q.SnoozeDelete(r.Context(), SnoozeDeleteParams{
+		MessageID: m.ID, UserID: v.User.ID,
+	})
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -602,34 +563,24 @@ func (a *app) snoozeRound(ctx context.Context) {
 		return
 	}
 	for _, s := range due {
-		if err := a.fireSnooze(ctx, *s); err != nil && ctx.Err() == nil {
+		if err := a.fireSnooze(ctx, s); err != nil && ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "snooze %d/%d: %+v\n", s.MessageID, s.UserID, err)
 		}
 	}
 }
 
 // snoozesDue returns up to 100 snoozes due at now, oldest first.
-func (a *app) snoozesDue(ctx context.Context, now time.Time) ([]*Snooze, error) {
-	due, err := a.db.Snoozes.
-		Where(ant.Lte(&Snoozes.DueAt, unixTime(now))).
-		OrderBy(&Snoozes.DueAt).
-		ThenBy(&Snoozes.MessageID).
-		ThenBy(&Snoozes.UserID).
-		Limit(100).
-		All(ctx)
-	return due, serr.Wrap(err)
+func (a *app) snoozesDue(ctx context.Context, now time.Time) ([]Snooze, error) {
+	return a.q.SnoozesDue(ctx, ts(now))
 }
 
 // fireSnooze sends one reminder. Taking the row first, guarded by its due
 // time, makes a reminder fire at most once and leaves alone one that was
 // just moved to a later time.
 func (a *app) fireSnooze(ctx context.Context, s Snooze) error {
-	n, err := a.db.Snoozes.
-		Where(
-			ant.Eq(&Snoozes.MessageID, s.MessageID),
-			ant.Eq(&Snoozes.UserID, s.UserID),
-			ant.Eq(&Snoozes.DueAt, s.DueAt)).
-		Delete(ctx)
+	n, err := a.q.SnoozeTake(ctx, SnoozeTakeParams{
+		MessageID: s.MessageID, UserID: s.UserID, DueAt: s.DueAt,
+	})
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -638,20 +589,12 @@ func (a *app) fireSnooze(ctx context.Context, s Snooze) error {
 	}
 	// Nothing is sent for a deleted message, or to a user who is no longer
 	// a member of its chat.
-	msg, err := a.db.Messages.
-		Scope(withPushData).
-		Where(
-			ant.Eq(&Messages.ID, s.MessageID),
-			ant.Exists(
-				a.db.Members.Where(
-					ant.EqCol(&Members.ChatID, &Messages.ChatID),
-					ant.Eq(&Members.UserID, s.UserID)))).
-		Single(ctx)
-	if errors.Is(err, ant.ErrNotFound) {
+	msg, err := a.loadFullMessageMember(ctx, s.MessageID, s.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
-		return serr.Wrap(err)
+		return err
 	}
 	payload, err := a.reminderPayload(ctx, s.UserID, msg)
 	if err != nil {
@@ -661,19 +604,18 @@ func (a *app) fireSnooze(ctx context.Context, s Snooze) error {
 	return nil
 }
 
-// reminderPayload is the notification for a snoozed message loaded
-// withPushData, titled with the chat as the user sees it.
-func (a *app) reminderPayload(ctx context.Context, userID int64, msg *Message) ([]byte, error) {
-	chat := msg.Chat
-	title, err := a.chatName(ctx, *chat, &User{ID: userID})
+// reminderPayload is the notification for a snoozed message, titled with
+// the chat as the user sees it.
+func (a *app) reminderPayload(ctx context.Context, userID int64, msg fullMessage) ([]byte, error) {
+	title, err := a.chatName(ctx, msg.Chat, &User{ID: userID})
 	if err != nil {
 		return nil, err
 	}
 	b, err := json.Marshal(pushPayload{
 		Title: "Reminder · " + title,
-		Body:  msg.User.Username + ": " + pushSnippet(msg),
+		Body:  msg.Author.Username + ": " + pushSnippet(msg),
 		Tag:   fmt.Sprintf("snooze-%d", msg.ID),
-		Data:  pushPayloadData{URL: fmt.Sprintf("%s?m=%d", chatPath(chat.ID), msg.ID)},
+		Data:  pushPayloadData{URL: fmt.Sprintf("%s?m=%d", chatPath(msg.Chat.ID), msg.ID)},
 	})
 	return b, serr.Wrap(err)
 }
@@ -690,10 +632,9 @@ func (a *app) jumpToMessage(w http.ResponseWriter, r *http.Request, v chatView, 
 			return err
 		}
 		if found {
-			n, err := a.db.Messages.
-				Scope(inChat(v.Chat.ID)).
-				Where(ant.Gte(&Messages.ID, id)).
-				Count(ctx)
+			n, err := a.q.MessagesCountFrom(ctx, MessagesCountFromParams{
+				ChatID: v.Chat.ID, ID: id,
+			})
 			if err != nil {
 				return serr.Wrap(err)
 			}

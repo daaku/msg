@@ -17,8 +17,8 @@ import (
 	_ "time/tzdata" // the zone database for the tz cookie
 	"unicode/utf8"
 
+	"database/sql"
 	"github.com/daaku/serr"
-	"github.com/skudra-go/ant"
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
 )
@@ -49,19 +49,21 @@ func (a *app) chatAccess(ctx context.Context, user *User, chatID int64) (chat Ch
 // chatAccessRow is chatAccess that also returns the user's members row, nil
 // when they are not a member.
 func (a *app) chatAccessRow(ctx context.Context, user *User, chatID int64) (chat Chat, row *Member, manage bool, err error) {
-	c, err := a.db.Chats.Find(ctx, chatID)
-	if errors.Is(err, ant.ErrNotFound) {
+	c, err := a.q.ChatByID(ctx, chatID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return chat, nil, false, errNotFound
 	}
 	if err != nil {
 		return chat, nil, false, serr.Wrap(err)
 	}
-	chat = *c
-	row, err = a.db.Members.FindKey(ctx, chatID, user.ID)
-	if errors.Is(err, ant.ErrNotFound) {
+	chat = c
+	m, err := a.q.MemberGet(ctx, MemberGetParams{ChatID: chatID, UserID: user.ID})
+	switch {
+	case err == nil:
+		row = &m
+	case errors.Is(err, sql.ErrNoRows):
 		row, err = nil, nil
-	}
-	if err != nil {
+	default:
 		return chat, nil, false, serr.Wrap(err)
 	}
 	member := row != nil
@@ -103,41 +105,70 @@ func (a *app) dmOther(ctx context.Context, chat Chat, viewer *User) (User, error
 	if !chat.IsDM {
 		return User{}, nil
 	}
-	u, err := a.db.Users.
-		Where(
-			ant.Ne(&Users.ID, viewer.ID),
-			ant.Has(&Users.Memberships, ant.Eq(&Members.ChatID, chat.ID))).
-		First(ctx)
-	return orZero(User{}, u, err)
+	members, err := a.q.MembersOfChat(ctx, chat.ID)
+	if err != nil {
+		return User{}, serr.Wrap(err)
+	}
+	for _, m := range members {
+		if m.UserID != viewer.ID {
+			return User{ID: m.UserID, Username: m.Username, Avatar: m.Avatar}, nil
+		}
+	}
+	return User{}, nil
 }
 
 // chatUsers returns the members of a chat by username.
-func (a *app) chatUsers(ctx context.Context, chatID int64) ([]*User, error) {
-	users, err := a.db.Users.
-		Where(ant.Has(&Users.Memberships, ant.Eq(&Members.ChatID, chatID))).
-		OrderBy(&Users.Username).
-		All(ctx)
-	return users, serr.Wrap(err)
+func (a *app) chatUsers(ctx context.Context, chatID int64) ([]MembersOfChatRow, error) {
+	return a.q.MembersOfChat(ctx, chatID)
 }
 
 // memberIDs returns the user ids of the members of a chat.
 func (a *app) memberIDs(ctx context.Context, chatID int64) ([]int64, error) {
-	ids, err := ant.Pluck(
-		ctx,
-		a.db.Members.
-			Where(ant.Eq(&Members.ChatID, chatID)).
-			OrderBy(&Members.UserID),
-		&Members.UserID)
-	return ids, serr.Wrap(err)
+	return a.q.MemberIDs(ctx, chatID)
 }
 
-// other is the other participant of a direct message loaded by
-// chatShell, or the zero User.
-func (c *Chat) other() User {
-	if len(c.Members) == 1 && c.Members[0].User != nil {
-		return *c.Members[0].User
+// fullMessage is a message with its chat, author and file.
+type fullMessage struct {
+	Message
+	Chat   Chat
+	Author User
+	File   *File
+}
+
+func (a *app) loadFullMessage(ctx context.Context, id int64) (fullMessage, error) {
+	row, err := a.q.MessageDetail(ctx, id)
+	if err != nil {
+		return fullMessage{}, serr.Wrap(err)
 	}
-	return User{}
+	f, err := a.attachFile(ctx, a.q, &row.Message)
+	if err != nil {
+		return fullMessage{}, err
+	}
+	return fullMessage{Message: row.Message, Chat: row.Chat, Author: row.User, File: f}, nil
+}
+
+func (a *app) loadFullMessageMember(ctx context.Context, id, userID int64) (fullMessage, error) {
+	row, err := a.q.MessageDetailMember(ctx, MessageDetailMemberParams{ID: id, UserID: userID})
+	if err != nil {
+		return fullMessage{}, serr.Wrap(err)
+	}
+	f, err := a.attachFile(ctx, a.q, &row.Message)
+	if err != nil {
+		return fullMessage{}, err
+	}
+	return fullMessage{Message: row.Message, Chat: row.Chat, Author: row.User, File: f}, nil
+}
+
+// attachFile loads the file of m, or nil when it has none.
+func (a *app) attachFile(ctx context.Context, q *Queries, m *Message) (*File, error) {
+	if m.FileID == nil {
+		return nil, nil
+	}
+	f, err := q.FileByID(ctx, *m.FileID)
+	if err != nil {
+		return nil, serr.Wrap(err)
+	}
+	return &f, nil
 }
 
 // hubConn is one open /events stream.
@@ -264,20 +295,20 @@ type eventUser struct {
 	Image string `json:"image,omitempty"`
 }
 
-func newEventMessage(m *Message, viewerID int64) eventMessage {
+func newEventMessage(m fullMessage, viewerID int64) eventMessage {
 	e := eventMessage{
 		ID:     m.ID,
-		Sent:   m.CreatedAt.UTC(),
+		Sent:   at(m.CreatedAt).UTC(),
 		Text:   m.Body,
 		Mine:   m.UserID == viewerID,
 		Chat:   eventChat{ID: m.Chat.ID, DM: m.Chat.IsDM, Name: m.Chat.Name, URL: chatPath(m.Chat.ID)},
-		Sender: eventUser{ID: m.User.ID, Name: m.User.Username},
+		Sender: eventUser{ID: m.Author.ID, Name: m.Author.Username},
 	}
 	if m.Chat.Icon != "" {
-		e.Chat.Image = chatIconPath(*m.Chat)
+		e.Chat.Image = chatIconPath(m.Chat)
 	}
-	if m.User.Avatar != "" {
-		e.Sender.Image = avatarPath(m.User.ID, m.User.Avatar)
+	if m.Author.Avatar != "" {
+		e.Sender.Image = avatarPath(m.Author.ID, m.Author.Avatar)
 	}
 	if f := m.File; f != nil {
 		e.Attachment = map[fileKind]string{kindImage: "image", kindVideo: "video", kindAudio: "audio"}[f.Kind]
@@ -291,40 +322,33 @@ func newEventMessage(m *Message, viewerID int64) eventMessage {
 // messagesAfter returns the newest messages after id, at most limit of
 // them, oldest first, in the chats the user is a member of, loaded with
 // their chat, author and file.
-func (a *app) messagesAfter(ctx context.Context, userID, id int64, limit int) ([]*Message, error) {
-	chats, err := ant.Pluck(ctx, a.db.Members.Where(ant.Eq(&Members.UserID, userID)), &Members.ChatID)
+func (a *app) messagesAfter(ctx context.Context, userID, id int64, limit int) ([]fullMessage, error) {
+	chats, err := a.q.MemberChatIDs(ctx, userID)
 	if err != nil {
 		return nil, serr.Wrap(err)
 	}
 	if len(chats) == 0 {
 		return nil, nil
 	}
-	rows, err := a.db.Messages.
-		Where(
-			ant.Gt(&Messages.ID, id),
-			ant.In(&Messages.ChatID, chats...)).
-		IncludeOne(&Messages.Chat).
-		IncludeOne(&Messages.User).
-		IncludeOne(&Messages.File).
-		OrderByDesc(&Messages.ID).
-		Limit(limit).
-		All(ctx)
-	slices.Reverse(rows)
-	return rows, serr.Wrap(err)
+	rows, err := a.q.MessagesAfter(ctx, MessagesAfterParams{After: id, ChatIds: chats, Limit: int64(limit)})
+	if err != nil {
+		return nil, serr.Wrap(err)
+	}
+	out := make([]fullMessage, 0, len(rows))
+	for _, r := range rows {
+		f, err := a.attachFile(ctx, a.q, &r.Message)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fullMessage{Message: r.Message, Chat: r.Chat, Author: r.User, File: f})
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
 // lastMessageID is the id of the newest message of all, 0 for none.
 func (a *app) lastMessageID(ctx context.Context) (int64, error) {
-	ids, err := ant.Pluck(
-		ctx,
-		a.db.Messages.
-			OrderByDesc(&Messages.ID).
-			Limit(1),
-		&Messages.ID)
-	if err != nil || len(ids) == 0 {
-		return 0, serr.Wrap(err)
-	}
-	return ids[0], nil
+	return a.q.LastMessageID(ctx)
 }
 
 // events is the Server-Sent Events stream. The optional chat parameter says
@@ -490,38 +514,13 @@ func (a *app) chatPage(w http.ResponseWriter, r *http.Request, user *User, activ
 // or, when archived is true, the user's archived chats.
 func (a *app) chatShell(w http.ResponseWriter, r *http.Request, user *User, active *Chat, archived bool, pane g.Node) error {
 	ctx := r.Context()
-	chats, err := a.db.Chats.
-		Where(
-			ant.Has(
-				&Chats.Members,
-				ant.Eq(&Members.UserID, user.ID),
-				ant.Eq(&Members.Archived, archived))).
-		// Only the other member of a direct message, for its name and picture.
-		Include(&Chats.Members, func(q *ant.Query[Member]) *ant.Query[Member] {
-			return q.
-				Where(
-					ant.Ne(&Members.UserID, user.ID),
-					ant.HasOne(&Members.Chat, ant.Eq(&Chats.IsDM, true))).
-				IncludeOne(&Members.User)
-		}).
-		IncludeOne(&Chats.Last, func(q *ant.Query[Message]) *ant.Query[Message] {
-			return q.
-				IncludeOne(&Messages.User).
-				IncludeOne(&Messages.File)
-		}).
-		OrderByDesc(&Chats.LastMessageAt).
-		ThenByDesc(&Chats.ID).
-		All(ctx)
+	chats, err := a.q.ChatsForUser(ctx, ChatsForUserParams{UserID: user.ID, Archived: archived})
 	if err != nil {
 		return serr.Wrap(err)
 	}
 	var archivedCount int64
 	if !archived {
-		archivedCount, err = a.db.Members.
-			Where(
-				ant.Eq(&Members.UserID, user.ID),
-				ant.Eq(&Members.Archived, true)).
-			Count(ctx)
+		archivedCount, err = a.q.ArchivedCount(ctx, user.ID)
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -558,32 +557,31 @@ func (a *app) chatShell(w http.ResponseWriter, r *http.Request, user *User, acti
 			h.P(h.Strong(g.Text("No chats yet."))),
 			h.P(h.A(h.Href(pDM), g.Text("Start a direct message")), group))
 	} else {
-		list = h.Div(h.ID("chats"), h.Class("chat-list"), g.Map(chats, func(c *Chat) g.Node {
-			other := c.other()
+		list = h.Div(h.ID("chats"), h.Class("chat-list"), g.Map(chats, func(c ChatsForUserRow) g.Node {
 			kind, mark := "group", icon("people")
-			if c.IsDM {
-				kind, mark = "dm", avatarNow(other.ID, other.Username, other.Avatar, "")
-			} else if c.Icon != "" {
-				mark = groupIconNow(*c, "")
+			if c.Chat.IsDM {
+				kind, mark = "dm", avatarNow(c.OtherID, c.Other, c.OtherAvatar, "")
+			} else if c.Chat.Icon != "" {
+				mark = groupIconNow(c.Chat, "")
 			}
 			var last g.Node
-			if m := c.Last; m != nil {
-				at := m.CreatedAt.Time
+			if c.LastCreatedAt > 0 {
+				at := at(c.LastCreatedAt)
 				last = g.Group{
 					h.Time(h.Class("chat-time"), h.DateTime(at.UTC().Format(time.RFC3339)),
 						g.Text(at.In(loc).Format("2 Jan 15:04"))),
-					h.Span(h.Class("chat-snippet"), g.Text(m.User.Username+": "+lastSnippet(m))),
+					h.Span(h.Class("chat-snippet"), g.Text(c.LastUsername+": "+chatSnippet(c))),
 				}
 			}
-			return h.A(h.ID(fmt.Sprintf("chat-%d", c.ID)), h.Class("chat-item "+kind),
-				h.Href(chatPath(c.ID)),
-				g.If(c.ID == activeID, h.Aria("current", "page")),
+			return h.A(h.ID(fmt.Sprintf("chat-%d", c.Chat.ID)), h.Class("chat-item "+kind),
+				h.Href(chatPath(c.Chat.ID)),
+				g.If(c.Chat.ID == activeID, h.Aria("current", "page")),
 				mark,
-				h.Span(h.Class("chat-name"), g.Text(a.chatTitle(*c, user, other.Username))),
+				h.Span(h.Class("chat-name"), g.Text(a.chatTitle(c.Chat, user, c.Other))),
 				last,
 				// The marigold bar is an element of its own so that the page
 				// transition can slide it from the old row to the new one.
-				g.If(c.ID == activeID, h.Span(h.Class("chat-bar"), g.Attr("aria-hidden", "true"))))
+				g.If(c.Chat.ID == activeID, h.Span(h.Class("chat-bar"), g.Attr("aria-hidden", "true"))))
 		}), g.If(!archived, archivedLink(archivedCount)))
 	}
 	head := h.Header(h.Class("sidebar-head"),
@@ -610,6 +608,14 @@ func (a *app) chatShell(w http.ResponseWriter, r *http.Request, user *User, acti
 		h.Div(h.ID("upload-ring"), h.Class("upload-ring"), h.Role("progressbar"),
 			h.Aria("label", "Uploading"), h.Aria("valuemin", "0"), h.Aria("valuemax", "100")),
 		h.Div(h.ID("upload-error"), h.Class("upload-error"), h.Role("alert"))).Render(w)
+}
+
+// chatSnippet describes a chat's newest message in the chat list.
+func chatSnippet(c ChatsForUserRow) string {
+	if c.LastFileKind != "" {
+		return fileSnippet(c.LastFileKind, c.LastFileName)
+	}
+	return snippet(c.LastBody)
 }
 
 // archivedLink is the last row of the main chat list. It is always
@@ -666,11 +672,9 @@ func (a *app) setArchived(w http.ResponseWriter, r *http.Request, archived bool)
 	if err != nil {
 		return err
 	}
-	_, err = a.db.Members.
-		Where(
-			ant.Eq(&Members.ChatID, v.Chat.ID),
-			ant.Eq(&Members.UserID, v.User.ID)).
-		Update(r.Context(), ant.Set(&Members.Archived, archived))
+	err = a.q.MemberSetArchived(r.Context(), MemberSetArchivedParams{
+		ChatID: v.Chat.ID, UserID: v.User.ID, Archived: archived,
+	})
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -723,44 +727,45 @@ func formIDs(r *http.Request, name string) ([]int64, error) {
 
 // addMembers adds the given users to a chat, ignoring ids of users that do
 // not exist and users who are already members.
-func (a *app) addMembers(ctx context.Context, db *AppDB, chatID, addedBy int64, userIDs []int64) error {
-	existing, err := ant.Pluck(ctx, db.Users.Where(ant.In(&Users.ID, userIDs...)), &Users.ID)
-	if err != nil {
-		return serr.Wrap(err)
+func (a *app) addMembers(ctx context.Context, q *Queries, chatID, addedBy int64, userIDs []int64) error {
+	for _, id := range userIDs {
+		if err := q.MemberAdd(ctx, MemberAddParams{
+			ChatID: chatID, UserID: id, AddedBy: addedBy, CreatedAt: ts(a.now()),
+		}); err != nil {
+			return serr.Wrap(err)
+		}
 	}
-	if len(existing) == 0 {
-		return nil // all ids were unknown
-	}
-	rows := make([]*Member, len(existing))
-	for i, id := range existing {
-		rows[i] = &Member{ChatID: chatID, UserID: id, AddedBy: addedBy}
-	}
-	_, err = db.Members.InsertMany(
-		ctx,
-		rows,
-		ant.WithConflict(
-			ant.OnConflict(&Members.ChatID).
-				And(ant.F(&Members.UserID)).
-				DoNothing()))
-	return serr.Wrap(err)
+	return nil
 }
 
 // createGroup creates a group with the creator and the given users as
 // members.
 func (a *app) createGroup(ctx context.Context, creatorID int64, name string, userIDs []int64) (Chat, error) {
-	chat := Chat{Name: name, CreatedBy: creatorID, LastMessageAt: unixTime(a.now())}
-	err := a.db.Tx(ctx, func(tx *AppDB) error {
-		if err := tx.Chats.Insert(ctx, &chat); err != nil {
+	var chat Chat
+	err := a.tx(ctx, func(q *Queries) error {
+		now := ts(a.now())
+		var err error
+		chat, err = q.ChatCreate(ctx, ChatCreateParams{
+			Name: name, CreatedBy: creatorID, CreatedAt: now, LastMessageAt: now,
+		})
+		if err != nil {
 			return serr.Wrap(err)
 		}
-		return a.addMembers(ctx, tx, chat.ID, creatorID, append([]int64{creatorID}, userIDs...))
+		return a.addMembers(ctx, q, chat.ID, creatorID, append([]int64{creatorID}, userIDs...))
 	})
 	return chat, err
 }
 
+// userPick is a user as a checkbox or a list item shows them.
+type userPick struct {
+	ID       int64
+	Username string
+	Avatar   string
+}
+
 // userChecks renders a checkbox per user, posted as "user".
-func userChecks(users []*User) g.Node {
-	return h.Div(h.Class("stack-tight"), g.Map(users, func(u *User) g.Node {
+func userChecks(users []userPick) g.Node {
+	return h.Div(h.Class("stack-tight"), g.Map(users, func(u userPick) g.Node {
 		return h.Label(h.Class("check"),
 			h.Input(h.Type("checkbox"), h.Name("user"), h.Value(strconv.FormatInt(u.ID, 10))),
 			avatar(u.ID, u.Username, u.Avatar, "avatar-s"),
@@ -775,12 +780,13 @@ func nameInput(value string) g.Node {
 
 func (a *app) newGroup(w http.ResponseWriter, r *http.Request) error {
 	user := userFrom(r.Context())
-	others, err := a.db.Users.
-		Where(ant.Ne(&Users.ID, user.ID)).
-		OrderBy(&Users.Username).
-		All(r.Context())
+	rows, err := a.q.UsersOthers(r.Context(), user.ID)
 	if err != nil {
 		return serr.Wrap(err)
+	}
+	others := make([]userPick, 0, len(rows))
+	for _, r := range rows {
+		others = append(others, userPick{ID: r.ID, Username: r.Username, Avatar: r.Avatar})
 	}
 	var members g.Node = h.P(h.Class("muted"), g.Text("There is nobody else to add yet."))
 	if len(others) > 0 {
@@ -824,17 +830,11 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) error {
 		return a.jumpToMessage(w, r, v, m)
 	}
 	n := pageSize(r.URL.Query().Get("n"))
-	msgs := a.db.Messages.Scope(inChat(v.Chat.ID))
-	rows, err := loadMessages(
-		ctx,
-		msgs.
-			OrderByDesc(&Messages.ID).
-			Limit(int(n)))
+	rows, err := a.loadLatest(ctx, v.Chat.ID, n)
 	if err != nil {
 		return err
 	}
-	slices.Reverse(rows)
-	total, err := msgs.Count(ctx)
+	total, err := a.q.MessageCount(ctx, v.Chat.ID)
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -859,13 +859,9 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) error {
 	// The viewer's own unfinished uploads into this chat, as placeholders.
 	var uploads g.Node
 	if v.Member {
-		files, err := a.db.Files.
-			Where(
-				ant.Eq(&Files.ChatID, v.Chat.ID),
-				ant.Eq(&Files.UserID, v.User.ID),
-				ant.Eq(&Files.Status, statusUploading)).
-			OrderBy(&Files.ID).
-			All(ctx)
+		files, err := a.q.FilesUploadingByUser(ctx, FilesUploadingByUserParams{
+			ChatID: v.Chat.ID, UserID: v.User.ID,
+		})
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -955,14 +951,14 @@ func viewerLoc(r *http.Request) *time.Location {
 
 // messageNodes renders messages, oldest first, with a separator before the
 // first message of each day. A run of pictures and videos is one album.
-func (a *app) messageNodes(v chatView, rows []*Message, loc *time.Location) g.Node {
+func (a *app) messageNodes(v chatView, rows []*messageView, loc *time.Location) g.Node {
 	var nodes g.Group
 	var prevUser int64
 	var prevDay string
-	dayOf := func(m *Message) string { return m.CreatedAt.In(loc).Format("2006-01-02") }
+	dayOf := func(m *messageView) string { return at(m.CreatedAt).In(loc).Format("2006-01-02") }
 	for i := 0; i < len(rows); i++ {
 		m := rows[i]
-		at := m.CreatedAt.In(loc)
+		at := at(m.CreatedAt).In(loc)
 		day := dayOf(m)
 		if day != prevDay {
 			nodes = append(nodes, h.Div(h.ID("day-"+day), h.Class("day"),
@@ -982,8 +978,8 @@ func (a *app) messageNodes(v chatView, rows []*Message, loc *time.Location) g.No
 		// their picture beside it. A direct message has only one other
 		// person, who is named in the header.
 		who := g.If(first && !mine && !v.Chat.IsDM, g.Group{
-			avatar(m.UserID, m.User.Username, m.User.Avatar, "avatar-s msg-avatar"),
-			h.Div(h.Class(fmt.Sprintf("msg-who hue-%d", m.UserID%12)), g.Text(m.User.Username)),
+			avatar(m.UserID, m.Author.Username, m.Author.Avatar, "avatar-s msg-avatar"),
+			h.Div(h.Class(fmt.Sprintf("msg-who hue-%d", m.UserID%12)), g.Text(m.Author.Username)),
 		})
 
 		// An album: the pictures and videos that follow each other on this
@@ -1006,8 +1002,8 @@ func (a *app) messageNodes(v chatView, rows []*Message, loc *time.Location) g.No
 		// The meta line floats at the end of the text, on its last line
 		// when there is room.
 		meta := h.Div(h.ID(id+"-meta"), h.Class("msg-meta"),
-			snoozeMarker(v, *m),
-			g.If(!m.EditedAt.IsZero(), h.Span(h.ID(id+"-edited"), h.Class("msg-edited"), g.Text("edited"))),
+			snoozeMarker(v, m.Message),
+			g.If(m.EditedAt != 0, h.Span(h.ID(id+"-edited"), h.Class("msg-edited"), g.Text("edited"))),
 			h.Time(h.ID(id+"-time"), h.DateTime(at.UTC().Format(time.RFC3339)),
 				g.Text(at.Format("15:04"))))
 		content := g.Group{h.Div(h.ID(id+"-body"), h.Class("msg-body"), g.Group(linkify(m.Body))), meta}
@@ -1028,19 +1024,10 @@ func (a *app) messageNodes(v chatView, rows []*Message, loc *time.Location) g.No
 			who,
 			content,
 			preview,
-			a.reactionChips(v, *m, reactionGroups(v.User.ID, m.Reactions)),
-			a.messageMenu(v, *m)))
+			a.reactionChips(v, m.Message, reactionGroups(v.User.ID, m.Reactions)),
+			a.messageMenu(v, m.Message)))
 	}
 	return nodes
-}
-
-// snippet is the start of a message body for the chat list.
-// lastSnippet describes a chat's newest message in the chat list.
-func lastSnippet(m *Message) string {
-	if m.File != nil {
-		return fileSnippet(m.File.Kind, m.File.Name)
-	}
-	return snippet(m.Body)
 }
 
 // emojiOnly reports whether a message is one to three emoji and nothing
@@ -1137,29 +1124,26 @@ func normalizeBody(s string) (string, error) {
 // createMessage stores a new message, bumps the chat and the author's
 // counter, and runs afterMessage once it is committed.
 func (a *app) createMessage(ctx context.Context, chat Chat, userID int64, body string, fileID *int64) (Message, error) {
-	msg := Message{ChatID: chat.ID, UserID: userID, Body: body, FileID: fileID}
-	err := a.db.Tx(ctx, func(tx *AppDB) error {
-		if err := tx.Messages.Insert(ctx, &msg); err != nil {
+	var msg Message
+	err := a.tx(ctx, func(q *Queries) error {
+		var err error
+		msg, err = q.MessageCreate(ctx, MessageCreateParams{
+			ChatID: chat.ID, UserID: userID, Body: body, FileID: fileID, CreatedAt: ts(a.now()),
+		})
+		if err != nil {
 			return serr.Wrap(err)
 		}
 		// New activity is never hidden: everyone else who archived the chat
 		// gets it back. The author's own flag is left alone.
-		_, err := tx.Members.
-			Where(
-				ant.Eq(&Members.ChatID, chat.ID),
-				ant.Ne(&Members.UserID, userID),
-				ant.Eq(&Members.Archived, true)).
-			Update(ctx, ant.Set(&Members.Archived, false))
-		if err != nil {
+		if err := q.MembersUnarchiveOthers(ctx, MembersUnarchiveOthersParams{
+			ChatID: chat.ID, AuthorID: userID,
+		}); err != nil {
 			return serr.Wrap(err)
 		}
-		_, err = tx.Chats.
-			Where(ant.Eq(&Chats.ID, chat.ID)).
-			Update(ctx, ant.Set(&Chats.LastMessageAt, msg.CreatedAt))
-		if err != nil {
+		if err := q.ChatTouch(ctx, ChatTouchParams{ID: chat.ID, LastMessageAt: msg.CreatedAt}); err != nil {
 			return serr.Wrap(err)
 		}
-		return a.statUser(ctx, tx, UserStat{UserID: userID, MessagesSent: 1})
+		return a.statUser(ctx, q, UserStat{UserID: userID, MessagesSent: 1})
 	})
 	if err != nil {
 		return msg, err
@@ -1207,24 +1191,25 @@ func (a *app) chatInfo(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	memberList := h.Ul(h.ID("members"), h.Class("list"), g.Map(members, func(u *User) g.Node {
-		return h.Li(h.ID(fmt.Sprintf("member-%d", u.ID)), h.Class("row"),
-			h.Span(h.Class("cluster"), avatar(u.ID, u.Username, u.Avatar, "avatar-s"), g.Text(u.Username),
-				g.If(u.ID == v.Chat.CreatedBy, h.Span(h.Class("badge"), g.Text("creator")))),
-			g.If(v.Manage && u.ID != v.Chat.CreatedBy,
+	memberList := h.Ul(h.ID("members"), h.Class("list"), g.Map(members, func(u MembersOfChatRow) g.Node {
+		return h.Li(h.ID(fmt.Sprintf("member-%d", u.UserID)), h.Class("row"),
+			h.Span(h.Class("cluster"), avatar(u.UserID, u.Username, u.Avatar, "avatar-s"), g.Text(u.Username),
+				g.If(u.UserID == v.Chat.CreatedBy, h.Span(h.Class("badge"), g.Text("creator")))),
+			g.If(v.Manage && u.UserID != v.Chat.CreatedBy,
 				h.Form(h.Method("post"), h.Action(base+"/members/remove"),
-					h.Input(h.Type("hidden"), h.Name("user"), h.Value(strconv.FormatInt(u.ID, 10))),
+					h.Input(h.Type("hidden"), h.Name("user"), h.Value(strconv.FormatInt(u.UserID, 10))),
 					h.Button(h.Class("btn secondary"), g.Text("Remove")))))
 	}))
 
 	var manage g.Node
 	if v.Manage {
-		others, err := a.db.Users.
-			Where(ant.HasNone(&Users.Memberships, ant.Eq(&Members.ChatID, chatID))).
-			OrderBy(&Users.Username).
-			All(ctx)
+		rows, err := a.q.UsersNotInChat(ctx, chatID)
 		if err != nil {
 			return serr.Wrap(err)
+		}
+		others := make([]userPick, 0, len(rows))
+		for _, r := range rows {
+			others = append(others, userPick{ID: r.ID, Username: r.Username, Avatar: r.Avatar})
 		}
 		var add g.Node
 		if len(others) > 0 {
@@ -1278,9 +1263,7 @@ func (a *app) chatRename(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return a.flash(w, r, back, Flash{Kind: flashError, Content: err.Error()})
 	}
-	_, err = a.db.Chats.
-		Where(ant.Eq(&Chats.ID, v.Chat.ID)).
-		Update(r.Context(), ant.Set(&Chats.Name, name))
+	err = a.q.ChatRename(r.Context(), ChatRenameParams{ID: v.Chat.ID, Name: name})
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -1302,18 +1285,11 @@ func (a *app) chatIcon(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return a.flash(w, r, back, Flash{Kind: flashError, Content: msgBadPicture})
 	}
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		_, err := tx.ChatIcons.Upsert(
-			ctx,
-			&ChatIcon{ChatID: v.Chat.ID, Image: img},
-			ant.OnConflict(&ChatIcons.ChatID))
-		if err != nil {
+	err = a.tx(ctx, func(q *Queries) error {
+		if err := q.ChatIconSet(ctx, ChatIconSetParams{ChatID: v.Chat.ID, Image: img}); err != nil {
 			return serr.Wrap(err)
 		}
-		_, err = tx.Chats.
-			Where(ant.Eq(&Chats.ID, v.Chat.ID)).
-			Update(ctx, ant.Set(&Chats.Icon, name))
-		return serr.Wrap(err)
+		return serr.Wrap(q.ChatSetIcon(ctx, ChatSetIconParams{ID: v.Chat.ID, Icon: name}))
 	})
 	if err != nil {
 		return err
@@ -1328,17 +1304,11 @@ func (a *app) chatIconRemove(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		_, err := tx.ChatIcons.
-			Where(ant.Eq(&ChatIcons.ChatID, v.Chat.ID)).
-			Delete(ctx)
-		if err != nil {
+	err = a.tx(ctx, func(q *Queries) error {
+		if err := q.ChatIconDelete(ctx, v.Chat.ID); err != nil {
 			return serr.Wrap(err)
 		}
-		_, err = tx.Chats.
-			Where(ant.Eq(&Chats.ID, v.Chat.ID)).
-			Update(ctx, ant.Set(&Chats.Icon, ""))
-		return serr.Wrap(err)
+		return serr.Wrap(q.ChatSetIcon(ctx, ChatSetIconParams{ID: v.Chat.ID, Icon: ""}))
 	})
 	if err != nil {
 		return err
@@ -1347,25 +1317,19 @@ func (a *app) chatIconRemove(w http.ResponseWriter, r *http.Request) error {
 	return a.flash(w, r, chatPath(v.Chat.ID)+"/info", Flash{Kind: flashSuccess, Content: "Group icon removed."})
 }
 
-// chatIconImage serves a group's icon to those who may view the group. The
-// last path element is chats.icon: an old name is not found.
 func (a *app) chatIconImage(w http.ResponseWriter, r *http.Request) error {
 	v, err := a.chatView(r)
 	if err != nil {
 		return err
 	}
-	// v.Chat was just loaded, so its icon name is current.
-	if v.Chat.Icon != r.PathValue("name") {
-		return errNotFound
-	}
-	img, err := a.db.ChatIcons.Find(r.Context(), v.Chat.ID)
-	if errors.Is(err, ant.ErrNotFound) {
+	img, err := a.q.ChatIconGet(r.Context(), ChatIconGetParams{ChatID: v.Chat.ID, Icon: r.PathValue("name")})
+	if errors.Is(err, sql.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
 		return serr.Wrap(err)
 	}
-	servePicture(w, img.Image)
+	servePicture(w, img)
 	return nil
 }
 
@@ -1379,7 +1343,7 @@ func (a *app) chatMembersAdd(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.addMembers(ctx, a.db, v.Chat.ID, v.User.ID, ids); err != nil {
+	if err := a.addMembers(ctx, a.q, v.Chat.ID, v.User.ID, ids); err != nil {
 		return err
 	}
 	a.notifyChat(ctx, v.Chat.ID)
@@ -1403,12 +1367,9 @@ func (a *app) chatMembersRemove(w http.ResponseWriter, r *http.Request) error {
 			Content: "The creator of a group cannot be removed.",
 		})
 	}
-	_, err = a.db.Members.
-		Where(
-			ant.Eq(&Members.ChatID, v.Chat.ID),
-			ant.Eq(&Members.UserID, id)).
-		Delete(r.Context())
-	if err != nil {
+	if err := a.q.MemberRemove(r.Context(), MemberRemoveParams{
+		ChatID: v.Chat.ID, UserID: id,
+	}); err != nil {
 		return serr.Wrap(err)
 	}
 	// The removed user is no longer among the members notifyChat pings.
@@ -1426,32 +1387,35 @@ func dmKey(a, b int64) string {
 // there is none yet. created reports whether this call created it.
 func (a *app) startDM(ctx context.Context, userID, otherID int64) (chat Chat, created bool, err error) {
 	key := dmKey(userID, otherID)
-	c := &Chat{IsDM: true, DMKey: &key, CreatedBy: userID, LastMessageAt: unixTime(a.now())}
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		// FirstOrCreate reads the chat again when a concurrent request
-		// created it first.
-		var err error
-		c, created, err = tx.Chats.FirstOrCreate(ctx, c, ant.Eq(&Chats.DMKey, &key))
-		if err != nil {
+	err = a.tx(ctx, func(q *Queries) error {
+		if existing, err := q.ChatByDMKey(ctx, &key); err == nil {
+			chat = existing
+			return nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
 			return serr.Wrap(err)
 		}
-		if !created {
-			return nil // a concurrent request created it, members included
+		now := ts(a.now())
+		var err error
+		chat, err = q.ChatCreateDM(ctx, ChatCreateDMParams{
+			DMKey: &key, CreatedBy: userID, CreatedAt: now, LastMessageAt: now,
+		})
+		if err != nil {
+			return err // a unique violation is handled below
 		}
-		return a.addMembers(ctx, tx, c.ID, userID, []int64{userID, otherID})
+		created = true
+		return a.addMembers(ctx, q, chat.ID, userID, []int64{userID, otherID})
 	})
-	if err != nil {
-		return chat, false, err
+	if isUniqueErr(err) {
+		// A concurrent request created it first.
+		chat, err = a.q.ChatByDMKey(ctx, &key)
+		return chat, false, serr.Wrap(err)
 	}
-	return *c, created, nil
+	return chat, created, serr.Wrap(err)
 }
 
 func (a *app) dm(w http.ResponseWriter, r *http.Request) error {
 	user := userFrom(r.Context())
-	others, err := a.db.Users.
-		Where(ant.Ne(&Users.ID, user.ID)).
-		OrderBy(&Users.Username).
-		All(r.Context())
+	others, err := a.q.UsersOthers(r.Context(), user.ID)
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -1476,14 +1440,10 @@ func (a *app) dmPost(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || otherID == user.ID {
 		return errNotFound
 	}
-	exists, err := a.db.Users.
-		Where(ant.Eq(&Users.ID, otherID)).
-		Exists(ctx)
-	if err != nil {
-		return serr.Wrap(err)
-	}
-	if !exists {
+	if _, err := a.q.UserByID(ctx, otherID); errors.Is(err, sql.ErrNoRows) {
 		return errNotFound
+	} else if err != nil {
+		return serr.Wrap(err)
 	}
 	chat, created, err := a.startDM(ctx, user.ID, otherID)
 	if err != nil {
@@ -1558,33 +1518,23 @@ func (a *app) chatMessage(r *http.Request) (chatView, Message, error) {
 	if err != nil {
 		return v, Message{}, errNotFound
 	}
-	m, err := a.db.Messages.
-		Scope(inChat(v.Chat.ID)).
-		Where(ant.Eq(&Messages.ID, id)).
-		Single(r.Context())
-	if errors.Is(err, ant.ErrNotFound) {
+	m, err := a.q.MessageByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && m.ChatID != v.Chat.ID) {
 		return v, Message{}, errNotFound
 	}
 	if err != nil {
 		return v, Message{}, serr.Wrap(err)
 	}
-	return v, *m, nil
-}
-
-// inChat narrows a query to the messages of one chat.
-func inChat(chatID int64) func(*ant.Query[Message]) *ant.Query[Message] {
-	return func(q *ant.Query[Message]) *ant.Query[Message] {
-		return q.Where(ant.Eq(&Messages.ChatID, chatID))
-	}
+	return v, m, nil
 }
 
 // messageInChat reports whether message id is in chat chatID.
 func (a *app) messageInChat(ctx context.Context, id, chatID int64) (bool, error) {
-	ok, err := a.db.Messages.
-		Scope(inChat(chatID)).
-		Where(ant.Eq(&Messages.ID, id)).
-		Exists(ctx)
-	return ok, serr.Wrap(err)
+	_, err := a.q.MessageInChat(ctx, MessageInChatParams{ID: id, ChatID: chatID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, serr.Wrap(err)
 }
 
 // editableMessage is chatMessage for a message the viewer may edit.
@@ -1627,14 +1577,10 @@ func (a *app) messageEditPost(w http.ResponseWriter, r *http.Request) error {
 		})
 	}
 	if body != m.Body {
-		m.Body, m.EditedAt = body, unixTime(a.now())
-		_, err := a.db.Messages.
-			Where(ant.Eq(&Messages.ID, m.ID)).
-			Update(
-				ctx,
-				ant.Set(&Messages.Body, m.Body),
-				ant.Set(&Messages.EditedAt, m.EditedAt))
-		if err != nil {
+		m.Body, m.EditedAt = body, ts(a.now())
+		if err := a.q.MessageUpdateBody(ctx, MessageUpdateBodyParams{
+			ID: m.ID, Body: m.Body, EditedAt: m.EditedAt,
+		}); err != nil {
 			return serr.Wrap(err)
 		}
 		a.afterEdit(ctx, v.Chat, m)
@@ -1669,24 +1615,24 @@ func (a *app) afterEdit(ctx context.Context, chat Chat, msg Message) {
 // deletes: reactions and snoozes cascade.
 func (a *app) deleteMessage(ctx context.Context, chat Chat, msg Message) error {
 	cleanup, cleanupPreview := func() {}, func() {}
-	err := a.db.Tx(ctx, func(tx *AppDB) error {
+	err := a.tx(ctx, func(q *Queries) error {
 		// The preview's image is a file of its own.
 		var err error
-		if cleanupPreview, err = a.dropPreview(ctx, tx, msg.ID); err != nil {
+		if cleanupPreview, err = a.dropPreview(ctx, q, msg.ID); err != nil {
 			return err
 		}
 		// The message goes before its file: it holds the reference.
-		if err := tx.Messages.DeleteByID(ctx, msg.ID); err != nil {
+		if err := q.MessageDelete(ctx, msg.ID); err != nil {
 			return serr.Wrap(err)
 		}
 		if msg.FileID == nil {
 			return nil
 		}
-		f, err := tx.Files.Find(ctx, *msg.FileID)
+		f, err := q.FileByID(ctx, *msg.FileID)
 		if err != nil {
 			return serr.Wrap(err)
 		}
-		cleanup, err = a.deleteFile(ctx, tx, *f)
+		cleanup, err = a.deleteFile(ctx, q, f)
 		return err
 	})
 	if err != nil {
@@ -1723,7 +1669,7 @@ func emojiID(e string) string {
 
 // reactionGroups groups the reactions of one message, loaded in the order
 // they were made, by emoji in palette order.
-func reactionGroups(viewerID int64, reactions []Reaction) []reactionGroup {
+func reactionGroups(viewerID int64, reactions []reactionView) []reactionGroup {
 	groups := make([]reactionGroup, len(reactionPalette))
 	for _, rr := range reactions {
 		i := slices.Index(reactionPalette, rr.Emoji)
@@ -1731,7 +1677,7 @@ func reactionGroups(viewerID int64, reactions []Reaction) []reactionGroup {
 			continue // not offered any more
 		}
 		groups[i].Emoji = rr.Emoji
-		groups[i].Users = append(groups[i].Users, rr.User.Username)
+		groups[i].Users = append(groups[i].Users, rr.Username)
 		if rr.UserID == viewerID {
 			groups[i].Mine = true
 		}
@@ -1792,20 +1738,15 @@ func (a *app) chatReact(w http.ResponseWriter, r *http.Request) error {
 	if !found {
 		return errNotFound
 	}
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		n, err := tx.Reactions.
-			Where(
-				ant.Eq(&Reactions.MessageID, msgID),
-				ant.Eq(&Reactions.UserID, v.User.ID),
-				ant.Eq(&Reactions.Emoji, emoji)).
-			Delete(ctx)
+	err = a.tx(ctx, func(q *Queries) error {
+		n, err := q.ReactionDelete(ctx, ReactionDeleteParams{
+			MessageID: msgID, UserID: v.User.ID, Emoji: emoji,
+		})
 		if err != nil || n > 0 {
 			return serr.Wrap(err)
 		}
-		return serr.Wrap(tx.Reactions.Insert(ctx, &Reaction{
-			MessageID: msgID,
-			UserID:    v.User.ID,
-			Emoji:     emoji,
+		return serr.Wrap(q.ReactionAdd(ctx, ReactionAddParams{
+			MessageID: msgID, UserID: v.User.ID, Emoji: emoji, CreatedAt: ts(a.now()),
 		}))
 	})
 	if err != nil {
