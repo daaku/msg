@@ -813,7 +813,8 @@ func (a *app) chatMedia(w http.ResponseWriter, r *http.Request) error {
 				g.Text(m.Author.Username+" · "), h.Time(h.DateTime(at.UTC().Format(time.RFC3339)), g.Text(fmtTime(at, loc)))),
 			a.reactionChips(v, m.Message, reactionGroups(v.User.ID, m.Reactions)),
 			a.messageMenu(v, m.Message)),
-		h.Nav(h.ID("gallery-strip"), h.Class("gallery-strip"), h.Aria("label", "All pictures and videos"), thumbs)))
+		h.Nav(h.ID("gallery-strip"), h.Class("gallery-strip"), h.Aria("label", "All pictures and videos"), thumbs),
+		menuTemplate(v)))
 }
 
 // fileNode renders the attachment of a message.

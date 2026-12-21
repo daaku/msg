@@ -265,7 +265,7 @@ func TestUploadHappyPath(t *testing.T) {
 			ensure.StringContains(t, page, `download="notes.bin"`)
 			ensure.StringContains(t, page, fmtBytes(int64(size)))
 			ensure.False(t, strings.Contains(page, `id="m`+idStr(msgID)+`-body"`))
-			ensure.False(t, strings.Contains(page, `id="m`+idStr(msgID)+`-edit"`), "no edit for files")
+			ensure.False(t, strings.Contains(menuCan(page, msgID), "edit"), "no edit for files")
 		}
 		ensure.StringContains(t, ta.get(pHome, ta.as(bob)).Body.String(), "alice: 📎 notes.bin")
 	}
@@ -894,10 +894,10 @@ func TestChatMediaPage(t *testing.T) {
 	ensure.DeepEqual(t, w.Code, http.StatusSeeOther)
 	ensure.StringContains(t, w.Header().Get("Location"), fmt.Sprintf("#m%d", first.ID))
 	// the message can still be acted on from here
-	ensure.StringContains(t, body, fmt.Sprintf(`id="m%d-menu"`, first.ID))
-	ensure.StringDoesNotContain(t, body, fmt.Sprintf(`action="%s/delete"`, messagePath(chat.ID, first.ID)))
-	ensure.StringContains(t, ta.get(path(first.ID, last.ID, first.ID), ta.as(bob)).Body.String(),
-		fmt.Sprintf(`action="%s/delete"`, messagePath(chat.ID, first.ID)))
+	ensure.StringContains(t, body, `id="menu-tpl"`)
+	ensure.DeepEqual(t, menuCan(body, first.ID), "react remind")
+	ensure.DeepEqual(t, menuCan(ta.get(path(first.ID, last.ID, first.ID), ta.as(bob)).Body.String(), first.ID),
+		"react remind delete")
 
 	// a video in the middle: nothing loads until it is played
 	body = ta.get(path(first.ID, last.ID, ms[2].ID), ta.as(alice)).Body.String()

@@ -499,21 +499,22 @@ func TestSnoozeRender(t *testing.T) {
 	hint := "Enable notifications in Settings</a> to get reminders."
 
 	body := ta.get(chatPath(chat.ID), ta.as(alice)).Body.String()
-	ensure.StringContains(t, body, `id="m`+idStr(m.ID)+`-remind"`)
-	ensure.StringContains(t, body, `action="`+messagePath(chat.ID, m.ID)+`/snooze" data-morph`)
+	ensure.StringContains(t, body, `data-need="remind"`)
+	ensure.StringContains(t, body, `action="`+chatPath(chat.ID)+`/m/{id}/snooze" data-morph`)
 	for _, c := range snoozeChoices {
 		ensure.StringContains(t, body, `name="when" value="`+c.Value+`">`+c.Label+`</button>`)
 	}
 	ensure.StringDoesNotContain(t, body, marker)
-	ensure.StringDoesNotContain(t, body, "Cancel reminder")
+	ensure.StringDoesNotContain(t, body, "data-due=")
 	ensure.StringContains(t, body, hint)
 
 	ta.subscribe(alice, "https://push.example/alice")
 	ensure.DeepEqual(t, ta.snooze(alice, chat, m, "3h"), http.StatusSeeOther)
 	body = ta.get(chatPath(chat.ID), ta.as(alice)).Body.String()
 	ensure.StringContains(t, body, `<span `+marker+` class="msg-snooze" title="Reminder 06:04">`)
-	ensure.StringContains(t, body, "Cancel reminder")
-	ensure.StringContains(t, body, `action="`+messagePath(chat.ID, m.ID)+`/unsnooze"`)
+	ensure.StringContains(t, body, `data-can="react remind" data-due="06:04"`)
+	ensure.StringContains(t, body, `<form class="row" data-need="due" method="post" action="`+chatPath(chat.ID)+`/m/{id}/unsnooze" data-morph>`+
+		`<span class="muted">Reminder <span data-fill="due"></span></span><button class="btn secondary">Cancel reminder</button></form>`)
 	ensure.StringContains(t, body, `value="tomorrow"`) // the choices stay
 	ensure.StringDoesNotContain(t, body, hint)
 
@@ -521,12 +522,12 @@ func TestSnoozeRender(t *testing.T) {
 	for _, u := range []*testUser{bob, carol} {
 		body = ta.get(chatPath(chat.ID), ta.as(u)).Body.String()
 		ensure.StringDoesNotContain(t, body, marker)
-		ensure.StringDoesNotContain(t, body, "Cancel reminder")
-		ensure.StringDoesNotContain(t, body, "Reminder 06:04")
+		ensure.StringDoesNotContain(t, body, "data-due=")
+		ensure.StringDoesNotContain(t, body, "06:04")
 	}
 	// an admin viewing without being a member gets no snooze section
 	boss := ta.newUser("boss", "admin")
-	ensure.StringDoesNotContain(t, ta.get(chatPath(chat.ID), ta.as(boss)).Body.String(), "-remind")
+	ensure.StringDoesNotContain(t, ta.get(chatPath(chat.ID), ta.as(boss)).Body.String(), `data-need="remind"`)
 }
 
 func TestSnoozeFiring(t *testing.T) {

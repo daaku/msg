@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -899,8 +900,7 @@ func TestMessageEdit(t *testing.T) {
 	ensure.DeepEqual(t, ta.post(messagePath(chat.ID, fm.ID)+"/edit", url.Values{"body": {"x"}}, ta.as(alice)).Code,
 		http.StatusNotFound)
 	body = ta.get(chatPath(chat.ID), ta.as(alice)).Body.String()
-	ensure.StringDoesNotContain(t, body, fmt.Sprintf(`id="m%d-edit"`, fm.ID))
-	ensure.StringContains(t, body, fmt.Sprintf(`id="m%d-del"`, fm.ID))
+	ensure.DeepEqual(t, menuCan(body, fm.ID), "react remind delete")
 
 	ensure.DeepEqual(t, messagesSent(t, ta, alice.ID), int64(2))
 }
@@ -1020,56 +1020,47 @@ func TestMessageMenu(t *testing.T) {
 	m1 := ta.newMessage(chat, alice, "one")
 	m2 := ta.newMessage(chat, alice, "two")
 	mb := ta.newMessage(chat, bob, "bobs")
-	ids := func(m Message) (string, string, string, string) {
-		p := fmt.Sprintf("m%d", m.ID)
-		return `id="` + p + `-more"`, `id="` + p + `-menu"`, `id="` + p + `-edit"`, `id="` + p + `-del"`
-	}
 
-	// the author sees Edit and Delete on their own message, nothing on bob's
+	// the author may edit and delete their own messages, only react to bob's
 	body := ta.get(chatPath(chat.ID), ta.as(alice)).Body.String()
-	for _, m := range []Message{m1, m2} {
-		more, menu, edit, del := ids(m)
-		ensure.DeepEqual(t, strings.Count(body, more), 1)
-		ensure.DeepEqual(t, strings.Count(body, menu), 1)
-		ensure.StringContains(t, body, edit)
-		ensure.StringContains(t, body, del)
-	}
-	more, menu, edit, del := ids(m1)
-	ensure.StringContains(t, body, `<button `+more+` class="msg-more" type="button" popovertarget="m`+idStr(m1.ID)+`-menu" aria-label="Message actions">`)
-	ensure.StringContains(t, body, `<div `+menu+` popover class="sheet">`)
-	ensure.StringContains(t, body, `<a `+edit+` class="sheet-item" href="`+messagePath(chat.ID, m1.ID)+`/edit">Edit</a>`)
-	ensure.StringContains(t, body, `<details `+del+` class="sheet-confirm"><summary class="sheet-item">Delete</summary>`+
-		`<form method="post" action="`+messagePath(chat.ID, m1.ID)+`/delete" data-morph><button class="btn danger">Delete this message</button></form></details>`)
-	// on bob's message alice's menu holds only the emoji row
-	more, menu, edit, del = ids(mb)
-	ensure.DeepEqual(t, strings.Count(body, more), 1)
-	ensure.DeepEqual(t, strings.Count(body, menu), 1)
-	ensure.StringContains(t, body, `<div `+menu+` popover class="sheet"><form id="m`+idStr(mb.ID)+`-pick" class="picker"`)
-	ensure.StringDoesNotContain(t, body, edit)
-	ensure.StringDoesNotContain(t, body, del)
+	ensure.StringContains(t, body, `<button id="m`+idStr(m1.ID)+`-more" class="msg-more" type="button" popovertarget="menu" `+
+		`data-menu="`+idStr(m1.ID)+`" data-can="react remind edit delete" aria-label="Message actions">`)
+	ensure.DeepEqual(t, menuCan(body, m2.ID), "react remind edit delete")
+	ensure.DeepEqual(t, menuCan(body, mb.ID), "react remind")
+	// the entries are in the page once, for every message
+	base := chatPath(chat.ID) + "/m/{id}"
+	ensure.DeepEqual(t, strings.Count(body, `id="menu-tpl"`), 1)
+	ensure.StringContains(t, body, `<form class="picker" data-need="react" method="post" action="`+chatPath(chat.ID)+`/react" data-morph>`+
+		`<input type="hidden" name="message" value="{id}">`)
+	ensure.StringContains(t, body, `<a class="sheet-item" data-need="edit" href="`+base+`/edit">Edit</a>`)
+	ensure.StringContains(t, body, `<details class="sheet-confirm" data-need="delete"><summary class="sheet-item">Delete</summary>`+
+		`<form method="post" action="`+base+`/delete" data-morph><button class="btn danger">Delete this message</button></form></details>`)
 
-	// and so does bob's on alice's messages
+	// and so for bob
 	body = ta.get(chatPath(chat.ID), ta.as(bob)).Body.String()
-	more, menu, edit, del = ids(m1)
-	ensure.DeepEqual(t, strings.Count(body, more), 1)
-	ensure.DeepEqual(t, strings.Count(body, menu), 1)
-	ensure.StringContains(t, body, `id="m`+idStr(m1.ID)+`-pick"`)
-	ensure.StringDoesNotContain(t, body, edit)
-	ensure.StringDoesNotContain(t, body, del)
-	_, _, edit, del = ids(mb)
-	ensure.StringContains(t, body, edit)
-	ensure.StringContains(t, body, del)
+	ensure.DeepEqual(t, menuCan(body, m1.ID), "react remind")
+	ensure.DeepEqual(t, menuCan(body, mb.ID), "react remind edit delete")
 
-	// an admin sees Delete only, on every message
+	// an admin may delete every message, and the page holds nothing else
 	body = ta.get(chatPath(chat.ID), ta.as(admin)).Body.String()
 	for _, m := range []Message{m1, m2, mb} {
-		more, menu, edit, del := ids(m)
-		ensure.DeepEqual(t, strings.Count(body, more), 1)
-		ensure.DeepEqual(t, strings.Count(body, menu), 1)
-		ensure.StringDoesNotContain(t, body, edit)
-		ensure.StringContains(t, body, del)
-		ensure.StringDoesNotContain(t, body, `id="m`+idStr(m.ID)+`-pick"`)
+		ensure.DeepEqual(t, menuCan(body, m.ID), "delete")
 	}
+	ensure.StringDoesNotContain(t, body, `data-need="react"`)
+	ensure.StringDoesNotContain(t, body, `data-need="edit"`)
+}
+
+// menuCan is the data-can of a message's menu button in body, "" when it
+// has none. It fails the test when the button is there more than once.
+func menuCan(body string, id int64) string {
+	ms := regexp.MustCompile(`<button id="m`+idStr(id)+`-more" [^>]*data-can="([^"]*)"`).FindAllStringSubmatch(body, -1)
+	switch len(ms) {
+	case 0:
+		return ""
+	case 1:
+		return ms[0][1]
+	}
+	panic("menu button rendered more than once")
 }
 
 func react(ta *testApp, chat Chat, m Message, emoji string, u *testUser) int {
@@ -1163,7 +1154,7 @@ func TestReactionAccess(t *testing.T) {
 	ensure.DeepEqual(t, react(ta, dm, dmMsg, "🎉", alice), http.StatusSeeOther)
 	body := ta.get(chatPath(dm.ID), ta.as(bob)).Body.String()
 	ensure.StringContains(t, body, fmt.Sprintf(`<button id="m%d-r-1f389" name="emoji" value="🎉" class="chip" title="alice">🎉 <span>1</span></button>`, dmMsg.ID))
-	ensure.StringContains(t, body, fmt.Sprintf(`id="m%d-pick"`, dmMsg.ID))
+	ensure.DeepEqual(t, menuCan(body, dmMsg.ID), "react remind edit delete")
 	ensure.DeepEqual(t, ta.get(chatPath(dm.ID), ta.as(admin)).Code, http.StatusNotFound)
 }
 
@@ -1238,11 +1229,11 @@ func TestReactionsRenderAllMessages(t *testing.T) {
 	ensure.DeepEqual(t, strings.Count(body, `class="chip"`), 1+99)
 	ensure.True(t, len(one) < len(body))
 
-	// every message has its reactions div and picker exactly once
+	// every message has its reactions div and menu button exactly once
 	for _, mid := range ids {
 		id := idStr(mid)
 		ensure.DeepEqual(t, strings.Count(body, `id="m`+id+`-reactions"`), 1)
-		ensure.DeepEqual(t, strings.Count(body, `id="m`+id+`-pick"`), 1)
+		ensure.DeepEqual(t, strings.Count(body, `id="m`+id+`-more"`), 1)
 	}
 }
 

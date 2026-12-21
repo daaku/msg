@@ -457,28 +457,19 @@ func snoozeMarker(v chatView, m Message) g.Node {
 		h.Title("Reminder "+due), icon("clock"), g.Text(due))
 }
 
-// snoozeMenu is the "Remind me" section of a message's menu.
-func snoozeMenu(v chatView, m Message) g.Node {
-	if !v.Member {
-		return nil
-	}
-	id := fmt.Sprintf("m%d", m.ID)
-	base := messagePath(v.Chat.ID, m.ID)
-	due, snoozed := v.Snoozes.due[m.ID]
-	var current g.Node
-	if snoozed {
-		current = h.Form(h.ID(id+"-unsnooze"), h.Class("row"), h.Method("post"), h.Action(base+"/unsnooze"),
-			g.Attr("data-morph"),
-			h.Span(h.Class("muted"), g.Text("Reminder "+due)),
-			h.Button(h.Class("btn secondary"), g.Text("Cancel reminder")))
-	}
-	return h.Div(h.ID(id+"-remind"), h.Class("sheet-remind"),
+// snoozeMenu is the "Remind me" section of the message menu template, for
+// the message at base.
+func snoozeMenu(v chatView, base string) g.Node {
+	return h.Div(h.Class("sheet-remind"), h.Data("need", "remind"),
 		h.Div(h.Class("sheet-label"), g.Text("Remind me")),
-		current,
+		h.Form(h.Class("row"), h.Data("need", "due"), h.Method("post"), h.Action(base+"/unsnooze"),
+			g.Attr("data-morph"),
+			h.Span(h.Class("muted"), g.Text("Reminder "), h.Span(h.Data("fill", "due"))),
+			h.Button(h.Class("btn secondary"), g.Text("Cancel reminder"))),
 		g.If(!v.Snoozes.hasPush, h.P(h.Class("muted"),
 			h.A(h.Href(pSettings+"#notifications"), g.Text("Enable notifications in Settings")),
 			g.Text(" to get reminders."))),
-		h.Form(h.ID(id+"-snooze-pick"), h.Method("post"), h.Action(base+"/snooze"), g.Attr("data-morph"),
+		h.Form(h.Method("post"), h.Action(base+"/snooze"), g.Attr("data-morph"),
 			g.Map(snoozeChoices, func(c struct{ Value, Label string }) g.Node {
 				return h.Button(h.Class("sheet-item"), h.Name("when"), h.Value(c.Value), g.Text(c.Label))
 			})))

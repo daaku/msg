@@ -459,6 +459,36 @@ let enqueueUpload
   })
 }
 
+// Message menus: one sheet for every message, outside #app so a refresh
+// leaves it alone while it is open. A click on a menu button fills it from
+// #menu-tpl before the button opens it: {id} becomes the message id, an
+// entry stays only when the button's data-can names its data-need, and the
+// current reminder only when the button has data-due.
+const menu = document.createElement('div')
+menu.id = 'menu'
+menu.popover = 'auto'
+menu.className = 'sheet'
+document.body.append(menu)
+document.addEventListener('click', ev => {
+  const button = ev.target.closest?.('[data-menu]')
+  const tpl = document.getElementById('menu-tpl')
+  if (!button || !tpl) return
+  const { menu: id, can, due } = button.dataset
+  const sheet = tpl.cloneNode(true)
+  for (const el of sheet.querySelectorAll('[data-need]')) {
+    const need = el.dataset.need
+    if (need === 'due' ? due === undefined : !can.split(' ').includes(need)) el.remove()
+  }
+  for (const el of sheet.querySelectorAll('[data-fill="due"]')) el.textContent = due
+  for (const el of sheet.querySelectorAll('[action], [href], [value]')) {
+    for (const name of ['action', 'href', 'value']) {
+      const v = el.getAttribute(name)
+      if (v?.includes('{id}')) el.setAttribute(name, v.replaceAll('{id}', id))
+    }
+  }
+  menu.replaceChildren(...sheet.childNodes)
+})
+
 // data-morph links change the URL and refresh in place.
 document.addEventListener('click', ev => {
   const link = ev.target.closest?.('a[data-morph]')

@@ -300,6 +300,9 @@ inline handlers (CSP forbids them):
 14. Voice playback through one `Audio` element outside `#app`, speed
     (1, 1.25, 1.5, 2) in `localStorage`, auto-advance while the next
     message is also voice. `syncVoice()` marks players after refresh.
+15. Message menu: one popover sheet outside `#app`, filled on click from
+    the hidden `#menu-tpl` for the button's message (`data-menu`,
+    `data-can`, `data-due`).
 
 `assets/sw.js` handles `push` and `notificationclick` only. No caching,
 no `fetch` handler. On activate it deletes caches left by the reverted

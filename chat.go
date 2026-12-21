@@ -843,6 +843,7 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) error {
 		h.Div(h.ID("scroll"), h.Class("scroll"),
 			h.Div(h.ID("messages"), g.If(!v.Chat.IsDM, h.Class("group")), earlier, a.messageNodes(v, rows, viewerLoc(r)), uploads)),
 		composer,
+		menuTemplate(v),
 	})
 }
 
@@ -1421,39 +1422,54 @@ func canDelete(v chatView, m Message) bool {
 	return (m.UserID == v.User.ID && v.Member) || allowed(v.User, accAdmin)
 }
 
-// messageMenu builds the per message popover with the actions the viewer may
-// use. It renders nothing when there are none.
+// messageMenu builds a message's menu button. The menu itself is one sheet
+// for the whole page, filled by main.js from menuTemplate: the button names
+// the actions the viewer may use (data-can) and their reminder (data-due).
+// It renders nothing when there are none.
 func (a *app) messageMenu(v chatView, m Message) g.Node {
-	id := fmt.Sprintf("m%d", m.ID)
-	base := messagePath(v.Chat.ID, m.ID)
-	var entries g.Group
+	var can []string
 	if v.Member {
-		entries = append(entries, h.Form(h.ID(id+"-pick"), h.Class("picker"), h.Method("post"),
-			h.Action(chatPath(v.Chat.ID)+"/react"), g.Attr("data-morph"),
-			h.Input(h.Type("hidden"), h.Name("message"), h.Value(strconv.FormatInt(m.ID, 10))),
-			g.Map(reactionPalette, func(e string) g.Node {
-				return h.Button(h.Name("emoji"), h.Value(e), h.Aria("label", "React with "+e), g.Text(e))
-			})))
-		entries = append(entries, snoozeMenu(v, m))
+		can = append(can, "react", "remind")
 	}
 	if canEdit(v, m) {
-		entries = append(entries, h.A(h.ID(id+"-edit"), h.Class("sheet-item"), h.Href(base+"/edit"),
-			g.Text("Edit")))
+		can = append(can, "edit")
 	}
 	if canDelete(v, m) {
-		entries = append(entries, h.Details(h.ID(id+"-del"), h.Class("sheet-confirm"),
+		can = append(can, "delete")
+	}
+	if len(can) == 0 {
+		return nil
+	}
+	due, snoozed := v.Snoozes.due[m.ID]
+	return h.Button(h.ID(fmt.Sprintf("m%d-more", m.ID)), h.Class("msg-more"), h.Type("button"),
+		g.Attr("popovertarget", "menu"), h.Data("menu", strconv.FormatInt(m.ID, 10)),
+		h.Data("can", strings.Join(can, " ")), g.If(snoozed, h.Data("due", due)),
+		h.Aria("label", "Message actions"), icon("dots"))
+}
+
+// menuTemplate holds the entries of the message menu the viewer may ever
+// use, once per page, with {id} for the message id. main.js copies it into
+// the sheet, keeping the entries a button's data-can names (data-need), and
+// the current reminder only when it has data-due. It is a hidden div and not
+// a <template>: paxi does not morph a template's content, so it would go
+// stale.
+func menuTemplate(v chatView) g.Node {
+	base := chatPath(v.Chat.ID) + "/m/{id}"
+	return h.Div(h.ID("menu-tpl"), h.Hidden(""),
+		g.If(v.Member, g.Group{
+			h.Form(h.Class("picker"), h.Data("need", "react"), h.Method("post"),
+				h.Action(chatPath(v.Chat.ID)+"/react"), g.Attr("data-morph"),
+				h.Input(h.Type("hidden"), h.Name("message"), h.Value("{id}")),
+				g.Map(reactionPalette, func(e string) g.Node {
+					return h.Button(h.Name("emoji"), h.Value(e), h.Aria("label", "React with "+e), g.Text(e))
+				})),
+			snoozeMenu(v, base),
+			h.A(h.Class("sheet-item"), h.Data("need", "edit"), h.Href(base+"/edit"), g.Text("Edit")),
+		}),
+		h.Details(h.Class("sheet-confirm"), h.Data("need", "delete"),
 			h.Summary(h.Class("sheet-item"), g.Text("Delete")),
 			h.Form(h.Method("post"), h.Action(base+"/delete"), g.Attr("data-morph"),
 				h.Button(h.Class("btn danger"), g.Text("Delete this message")))))
-	}
-	if len(entries) == 0 {
-		return nil
-	}
-	return g.Group{
-		h.Button(h.ID(id+"-more"), h.Class("msg-more"), h.Type("button"),
-			g.Attr("popovertarget", id+"-menu"), h.Aria("label", "Message actions"), icon("dots")),
-		h.Div(h.ID(id+"-menu"), g.Attr("popover"), h.Class("sheet"), entries),
-	}
 }
 
 // chatMessage loads the chat and the message named in the path. A message
