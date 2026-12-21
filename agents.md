@@ -79,8 +79,8 @@ migrations; `assets/` CSS/JS/SW/icons; `.hooks/` pre-commit + pre-push.
 
 ## Commands
 
-`go build ./...`, `go test ./...`, `./.hooks/pre-push` (tidy, build,
-modernize, test - must pass), `S3_ENDPOINT=fake DEV=1 go run .` for a
+`go build ./...`, `go test ./...`, `./.hooks/pre-push` (tidy, generate, modernize, gofmt, clean tree,
+build, test - must pass; `gofmt -l .` must be empty), `S3_ENDPOINT=fake DEV=1 go run .` for a
 local run. First start with an empty DB prints `Bootstrap admin: <url>`.
 
 ## Configuration

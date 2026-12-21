@@ -120,7 +120,9 @@ func (a *app) loadFullMessage(ctx context.Context, id int64) (fullMessage, error
 	if err != nil {
 		return fullMessage{}, err
 	}
-	return fullMessage{Message: row.Message, Chat: row.Chat, Author: row.User, File: f}, nil
+	return fullMessage{
+		Message: row.Message, Chat: row.Chat, Author: row.User, File: f,
+	}, nil
 }
 
 func (a *app) loadFullMessageMember(ctx context.Context, id, userID int64) (fullMessage, error) {
@@ -132,7 +134,9 @@ func (a *app) loadFullMessageMember(ctx context.Context, id, userID int64) (full
 	if err != nil {
 		return fullMessage{}, err
 	}
-	return fullMessage{Message: row.Message, Chat: row.Chat, Author: row.User, File: f}, nil
+	return fullMessage{
+		Message: row.Message, Chat: row.Chat, Author: row.User, File: f,
+	}, nil
 }
 
 // attachFile loads the file of m, or nil when it has none.
@@ -273,11 +277,13 @@ type eventUser struct {
 
 func newEventMessage(m fullMessage, viewerID int64) eventMessage {
 	e := eventMessage{
-		ID:     m.ID,
-		Sent:   at(m.CreatedAt).UTC(),
-		Text:   m.Body,
-		Mine:   m.UserID == viewerID,
-		Chat:   eventChat{ID: m.Chat.ID, DM: m.Chat.IsDM, Name: m.Chat.Name, URL: chatPath(m.Chat.ID)},
+		ID:   m.ID,
+		Sent: at(m.CreatedAt).UTC(),
+		Text: m.Body,
+		Mine: m.UserID == viewerID,
+		Chat: eventChat{
+			ID: m.Chat.ID, DM: m.Chat.IsDM, Name: m.Chat.Name, URL: chatPath(m.Chat.ID),
+		},
 		Sender: eventUser{ID: m.Author.ID, Name: m.Author.Username},
 	}
 	if m.Chat.Icon != "" {
@@ -309,7 +315,9 @@ func (a *app) messagesAfter(ctx context.Context, userID, id int64, limit int) ([
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, fullMessage{Message: r.Message, Chat: r.Chat, Author: r.User, File: f})
+		out = append(out, fullMessage{
+			Message: r.Message, Chat: r.Chat, Author: r.User, File: f,
+		})
 	}
 	slices.Reverse(out)
 	return out, nil

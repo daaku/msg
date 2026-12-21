@@ -395,11 +395,14 @@ func (a *app) uploadComplete(r *http.Request, in uploadFileIn) (any, error) {
 		chatStats := ChatStat{ChatID: file.ChatID, BytesUploaded: file.Size}
 		switch kind {
 		case kindImage:
-			us.ImagesUploaded, chatStats.ImagesUploaded = 1, 1
+			us.ImagesUploaded = 1
+			chatStats.ImagesUploaded = 1
 		case kindVideo:
-			us.VideosUploaded, chatStats.VideosUploaded = 1, 1
+			us.VideosUploaded = 1
+			chatStats.VideosUploaded = 1
 		default:
-			us.FilesUploaded, chatStats.FilesUploaded = 1, 1
+			us.FilesUploaded = 1
+			chatStats.FilesUploaded = 1
 		}
 		if err := a.statUser(ctx, q, us); err != nil {
 			return err
@@ -597,7 +600,10 @@ func (a *app) assembleMessages(ctx context.Context, rows []loadedMessage) ([]*me
 	}
 	out := make([]*messageView, 0, len(rows))
 	for _, r := range rows {
-		v := &messageView{Message: r.Message, Author: r.Author, Preview: previews[r.ID], Reactions: reactions[r.ID]}
+		v := &messageView{
+			Message: r.Message, Author: r.Author,
+			Preview: previews[r.ID], Reactions: reactions[r.ID],
+		}
 		if r.FileID != nil {
 			if f, ok := files[*r.FileID]; ok {
 				v.File = &f

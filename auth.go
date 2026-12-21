@@ -222,7 +222,9 @@ type session struct {
 // sends the cookie itself, as the desktop app does. Like the cookie it
 // expires after sessionMaxAge unless renewed.
 func (a *app) sessionToken(userID, credentialID int64) (string, error) {
-	s := session{UserID: userID, CredentialID: credentialID, IssuedAt: a.now().Unix()}
+	s := session{
+		UserID: userID, CredentialID: credentialID, IssuedAt: a.now().Unix(),
+	}
 	// sookie.Set, which makes the browser's cookie, counts the expiry from
 	// time.Now as well.
 	tok, err := sookie.Seal(a.secret("session"), time.Now().Add(sessionMaxAge), s)
@@ -424,7 +426,10 @@ func (a *app) createInvite(ctx context.Context, q *Queries, p inviteParams) (Inv
 		arg.CreatedBy = new(p.CreatedBy)
 	}
 	if p.User != nil {
-		arg.Username, arg.Handle, arg.UserID, arg.PermAdmin = p.User.Username, p.User.Handle, new(p.User.ID), false
+		arg.Username = p.User.Username
+		arg.Handle = p.User.Handle
+		arg.UserID = new(p.User.ID)
+		arg.PermAdmin = false
 	}
 	return q.InviteCreate(ctx, arg)
 }
@@ -454,9 +459,9 @@ func (a *app) invite(w http.ResponseWriter, r *http.Request) error {
 		"Welcome, "+inv.Username+". Create a passkey to finish setting up your account.",
 		"Create passkey"
 	if inv.UserID != nil {
-		title, intro, label = "Add a passkey",
-			"Add a passkey for "+inv.Username+" on this device.",
-			"Add passkey"
+		title = "Add a passkey"
+		intro = "Add a passkey for " + inv.Username + " on this device."
+		label = "Add passkey"
 	}
 	path := invitePath(inv.Token)
 	return a.pageSimple(w, r, title, nil,

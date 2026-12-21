@@ -245,7 +245,9 @@ func TestInviteBadCeremony(t *testing.T) {
 	wo = ta.get(path + "/options")
 	ao, err = virtualwebauthn.ParseAttestationOptions(wo.Body.String())
 	ensure.Nil(t, err)
-	evil := virtualwebauthn.RelyingParty{ID: "localhost", Name: "msg", Origin: "https://evil.example"}
+	evil := virtualwebauthn.RelyingParty{
+		ID: "localhost", Name: "msg", Origin: "https://evil.example",
+	}
 	resp = virtualwebauthn.CreateAttestationResponse(evil, auth, cred, *ao)
 	w = ta.post(path, url.Values{"json": {resp}}, withCookies(wo))
 	ensure.DeepEqual(t, w.Code, http.StatusBadRequest)
@@ -357,7 +359,9 @@ func TestSignInFailures(t *testing.T) {
 	rejected(ta.post(pSignIn, url.Values{"json": {resp}}, withCookies(wo2)))
 
 	// wrong origin
-	evil := virtualwebauthn.RelyingParty{ID: "localhost", Name: "msg", Origin: "https://evil.example"}
+	evil := virtualwebauthn.RelyingParty{
+		ID: "localhost", Name: "msg", Origin: "https://evil.example",
+	}
 	wo = ta.get(pSignInOptions)
 	ao, err = virtualwebauthn.ParseAssertionOptions(wo.Body.String())
 	ensure.Nil(t, err)

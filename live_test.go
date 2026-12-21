@@ -116,7 +116,9 @@ func (ta *testApp) stream(srv *httptest.Server, u *testUser, query string, opts 
 	ensure.DeepEqual(ta.t, res.StatusCode, http.StatusOK)
 	ensure.DeepEqual(ta.t, res.Header.Get("Content-Type"), "text/event-stream")
 	ensure.DeepEqual(ta.t, res.Header.Get("Cache-Control"), "no-store")
-	s := &stream{t: ta.t, lines: make(chan string, 16), done: make(chan struct{}), cancel: cancel}
+	s := &stream{
+		t: ta.t, lines: make(chan string, 16), done: make(chan struct{}), cancel: cancel,
+	}
 	go func() {
 		defer close(s.done)
 		defer res.Body.Close()

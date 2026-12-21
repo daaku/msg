@@ -76,7 +76,10 @@ func (a *app) manifest(w http.ResponseWriter, r *http.Request) error {
 		"icons": []icon{
 			{Src: assetPath("icon-192.png"), Sizes: "192x192", Type: "image/png"},
 			{Src: assetPath("icon-512.png"), Sizes: "512x512", Type: "image/png"},
-			{Src: assetPath("icon-512.png"), Sizes: "512x512", Type: "image/png", Purpose: "maskable"},
+			{
+				Src: assetPath("icon-512.png"), Sizes: "512x512",
+				Type: "image/png", Purpose: "maskable",
+			},
 		},
 	}))
 }

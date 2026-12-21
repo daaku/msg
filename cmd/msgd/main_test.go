@@ -331,7 +331,10 @@ func TestView(t *testing.T) {
 	}
 
 	// more of a chat adds to its card, which keeps its place
-	a.add(note{Chat: 2, Title: "bob", URL: "https://msg.example/c/2?m=12", Lines: []line{{ID: 12, Text: "you there?"}}})
+	a.add(note{
+		Chat: 2, Title: "bob", URL: "https://msg.example/c/2?m=12",
+		Lines: []line{{ID: 12, Text: "you there?"}},
+	})
 	tt.Frame()
 	if len(a.notes) != 2 || a.notes[0].Chat != 2 || len(a.notes[0].Lines) != 2 || a.notes[0].URL != "https://msg.example/c/2?m=9" {
 		t.Fatalf("notes %+v", a.notes)
