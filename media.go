@@ -588,7 +588,7 @@ func (a *app) assembleMessages(ctx context.Context, rows []loadedMessage) ([]*me
 		}
 		for _, r := range rs {
 			reactions[r.MessageID] = append(reactions[r.MessageID], reactionView{
-				Reaction: Reaction{MessageID: r.MessageID, UserID: r.UserID, Emoji: r.Emoji},
+				MessageID: r.MessageID, UserID: r.UserID, Emoji: r.Emoji,
 				Username: r.Username,
 			})
 		}
