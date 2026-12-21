@@ -39,13 +39,6 @@ func chatPath(id int64) string {
 	return pChat + strconv.FormatInt(id, 10)
 }
 
-// chatAccess loads a chat and decides what the user may do with it. A user
-// who may not view it gets a 404, so its existence is not revealed.
-func (a *app) chatAccess(ctx context.Context, user *User, chatID int64) (chat Chat, member bool, manage bool, err error) {
-	chat, row, manage, err := a.chatAccessRow(ctx, user, chatID)
-	return chat, row != nil, manage, err
-}
-
 // chatAccessRow is chatAccess that also returns the user's members row, nil
 // when they are not a member.
 func (a *app) chatAccessRow(ctx context.Context, user *User, chatID int64) (chat Chat, row *Member, manage bool, err error) {
@@ -92,13 +85,6 @@ func (a *app) chatTitle(chat Chat, viewer *User, other string) string {
 	return chat.Name
 }
 
-// chatName is chatTitle for a single chat, loading the other participant of
-// a direct message.
-func (a *app) chatName(ctx context.Context, chat Chat, viewer *User) (string, error) {
-	other, err := a.dmOther(ctx, chat, viewer)
-	return a.chatTitle(chat, viewer, other.Username), err
-}
-
 // dmOther is the other participant of a direct message. It is the zero value
 // for a group.
 func (a *app) dmOther(ctx context.Context, chat Chat, viewer *User) (User, error) {
@@ -115,16 +101,6 @@ func (a *app) dmOther(ctx context.Context, chat Chat, viewer *User) (User, error
 		}
 	}
 	return User{}, nil
-}
-
-// chatUsers returns the members of a chat by username.
-func (a *app) chatUsers(ctx context.Context, chatID int64) ([]MembersOfChatRow, error) {
-	return a.q.MembersOfChat(ctx, chatID)
-}
-
-// memberIDs returns the user ids of the members of a chat.
-func (a *app) memberIDs(ctx context.Context, chatID int64) ([]int64, error) {
-	return a.q.MemberIDs(ctx, chatID)
 }
 
 // fullMessage is a message with its chat, author and file.
@@ -256,7 +232,7 @@ func (h *hub) viewing(userID, chatID int64) bool {
 // notifyChat tells everyone who can see the chat that it changed.
 func (a *app) notifyChat(ctx context.Context, chatID int64) {
 	// The request that caused the change may already be over.
-	ids, err := a.memberIDs(context.WithoutCancel(ctx), chatID)
+	ids, err := a.q.MemberIDs(context.WithoutCancel(ctx), chatID)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "notifyChat %d: %+v\n", chatID, serr.Wrap(err))
 	}
@@ -339,11 +315,6 @@ func (a *app) messagesAfter(ctx context.Context, userID, id int64, limit int) ([
 	return out, nil
 }
 
-// lastMessageID is the id of the newest message of all, 0 for none.
-func (a *app) lastMessageID(ctx context.Context) (int64, error) {
-	return a.q.LastMessageID(ctx)
-}
-
 // events is the Server-Sent Events stream. The optional chat parameter says
 // which chat the tab is showing.
 //
@@ -361,7 +332,7 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) error {
 		if cursor, err = strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64); err != nil {
 			// A new client starts from now. This is read before the
 			// subscription, and the first flush below covers the gap.
-			if cursor, err = a.lastMessageID(ctx); err != nil {
+			if cursor, err = a.q.LastMessageID(ctx); err != nil {
 				return err
 			}
 		}
@@ -372,7 +343,7 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return errNotFound
 		}
-		if _, _, _, err := a.chatAccess(ctx, user, id); err != nil {
+		if _, _, _, err := a.chatAccessRow(ctx, user, id); err != nil {
 			return err
 		}
 		chatID = id
@@ -497,13 +468,7 @@ func (a *app) chatManage(r *http.Request) (chatView, error) {
 	return v, err
 }
 
-// chatPage renders the two pane shell shared by home and every chat page.
-// active is nil on home.
-func (a *app) chatPage(w http.ResponseWriter, r *http.Request, user *User, active *Chat, pane g.Node) error {
-	return a.chatShell(w, r, user, active, false, pane)
-}
-
-// chatShell is chatPage with the sidebar showing either the main chat list
+// chatShell is the two pane layout, with the sidebar showing either the main chat list
 // or, when archived is true, the user's archived chats.
 func (a *app) chatShell(w http.ResponseWriter, r *http.Request, user *User, active *Chat, archived bool, pane g.Node) error {
 	ctx := r.Context()
@@ -527,9 +492,11 @@ func (a *app) chatShell(w http.ResponseWriter, r *http.Request, user *User, acti
 	appAttrs := g.Group{h.Class("chat-layout"), h.Data("live", "")}
 	if active != nil {
 		activeID = active.ID
-		if title, err = a.chatName(ctx, *active, user); err != nil {
+		other, err := a.dmOther(ctx, *active, user)
+		if err != nil {
 			return err
 		}
+		title = a.chatTitle(*active, user, other.Username)
 		appAttrs = g.Group{h.Class("chat-layout has-chat"), h.Data("live", ""),
 			h.Data("chat", strconv.FormatInt(active.ID, 10))}
 	}
@@ -553,9 +520,9 @@ func (a *app) chatShell(w http.ResponseWriter, r *http.Request, user *User, acti
 		list = h.Div(h.ID("chats"), h.Class("chat-list"), g.Map(chats, func(c ChatsForUserRow) g.Node {
 			kind, mark := "group", icon("people")
 			if c.Chat.IsDM {
-				kind, mark = "dm", avatarNow(c.OtherID, c.Other, c.OtherAvatar, "")
+				kind, mark = "dm", avatarImg(c.OtherID, c.Other, c.OtherAvatar, "", false)
 			} else if c.Chat.Icon != "" {
-				mark = groupIconNow(c.Chat, "")
+				mark = groupIconImg(c.Chat, "", false)
 			}
 			var last g.Node
 			if c.LastCreatedAt > 0 {
@@ -628,8 +595,8 @@ func paneHead(v chatView) g.Node {
 	return h.Header(h.ID("pane-head"), h.Class("pane-head"),
 		h.A(h.Class("back narrow-only"), h.Href(pHome), h.Aria("label", "Back"), icon("back")),
 		h.A(h.Class("pane-title"), h.Href(chatPath(v.Chat.ID)+"/info"),
-			g.If(v.Chat.IsDM, avatarNow(v.Other.ID, v.Other.Username, v.Other.Avatar, "avatar-s")),
-			g.If(v.Chat.Icon != "", groupIconNow(v.Chat, "avatar-s")),
+			g.If(v.Chat.IsDM, avatarImg(v.Other.ID, v.Other.Username, v.Other.Avatar, "avatar-s", false)),
+			g.If(v.Chat.Icon != "", groupIconImg(v.Chat, "avatar-s", false)),
 			h.Span(g.Text(v.Title))),
 		g.If(v.Archived, h.Form(h.ID("pane-archived"), h.Class("pane-archived"), h.Method("post"),
 			h.Action(chatPath(v.Chat.ID)+"/unarchive"),
@@ -637,17 +604,15 @@ func paneHead(v chatView) g.Node {
 			h.Button(h.Class("btn secondary"), g.Text("Unarchive")))))
 }
 
-func homePlaceholder() g.Node {
-	return h.Div(h.Class("placeholder"), h.P(g.Text("Select a group or a direct message")))
-}
-
 func (a *app) home(w http.ResponseWriter, r *http.Request) error {
-	return a.chatPage(w, r, userFrom(r.Context()), nil, homePlaceholder())
+	return a.chatShell(w, r, userFrom(r.Context()), nil, false,
+		h.Div(h.Class("placeholder"), h.P(g.Text("Select a group or a direct message"))))
 }
 
 // archived is home with the user's archived chats in the sidebar.
 func (a *app) archived(w http.ResponseWriter, r *http.Request) error {
-	return a.chatShell(w, r, userFrom(r.Context()), nil, true, homePlaceholder())
+	return a.chatShell(w, r, userFrom(r.Context()), nil, true,
+		h.Div(h.Class("placeholder"), h.P(g.Text("Select a group or a direct message"))))
 }
 
 func (a *app) chatArchive(w http.ResponseWriter, r *http.Request) error {
@@ -761,7 +726,7 @@ func userChecks(users []userPick) g.Node {
 	return h.Div(h.Class("stack-tight"), g.Map(users, func(u userPick) g.Node {
 		return h.Label(h.Class("check"),
 			h.Input(h.Type("checkbox"), h.Name("user"), h.Value(strconv.FormatInt(u.ID, 10))),
-			avatar(u.ID, u.Username, u.Avatar, "avatar-s"),
+			avatarImg(u.ID, u.Username, u.Avatar, "avatar-s", true),
 			g.Text(u.Username))
 	}))
 }
@@ -882,7 +847,7 @@ func (a *app) chat(w http.ResponseWriter, r *http.Request) error {
 			h.A(h.Href(base+"/info"), g.Text("Join it")), g.Text(" to post."))
 	}
 
-	return a.chatPage(w, r, v.User, &v.Chat, g.Group{
+	return a.chatShell(w, r, v.User, &v.Chat, false, g.Group{
 		paneHead(v),
 		h.Div(h.ID("scroll"), h.Class("scroll"),
 			h.Div(h.ID("messages"), g.If(!v.Chat.IsDM, h.Class("group")), earlier, a.messageNodes(v, rows, viewerLoc(r)), uploads)),
@@ -971,7 +936,7 @@ func (a *app) messageNodes(v chatView, rows []*messageView, loc *time.Location) 
 		// their picture beside it. A direct message has only one other
 		// person, who is named in the header.
 		who := g.If(first && !mine && !v.Chat.IsDM, g.Group{
-			avatar(m.UserID, m.Author.Username, m.Author.Avatar, "avatar-s msg-avatar"),
+			avatarImg(m.UserID, m.Author.Username, m.Author.Avatar, "avatar-s msg-avatar", true),
 			h.Div(h.Class(fmt.Sprintf("msg-who hue-%d", m.UserID%12)), g.Text(m.Author.Username)),
 		})
 
@@ -1180,13 +1145,13 @@ func (a *app) chatInfo(w http.ResponseWriter, r *http.Request) error {
 	}
 	chatID := v.Chat.ID
 	base := chatPath(chatID)
-	members, err := a.chatUsers(ctx, chatID)
+	members, err := a.q.MembersOfChat(ctx, chatID)
 	if err != nil {
 		return err
 	}
 	memberList := h.Ul(h.ID("members"), h.Class("list"), g.Map(members, func(u MembersOfChatRow) g.Node {
 		return h.Li(h.ID(fmt.Sprintf("member-%d", u.UserID)), h.Class("row"),
-			h.Span(h.Class("cluster"), avatar(u.UserID, u.Username, u.Avatar, "avatar-s"), g.Text(u.Username),
+			h.Span(h.Class("cluster"), avatarImg(u.UserID, u.Username, u.Avatar, "avatar-s", true), g.Text(u.Username),
 				g.If(u.UserID == v.Chat.CreatedBy, h.Span(h.Class("badge"), g.Text("creator")))),
 			g.If(v.Manage && u.UserID != v.Chat.CreatedBy,
 				h.Form(h.Method("post"), h.Action(base+"/members/remove"),
@@ -1214,7 +1179,7 @@ func (a *app) chatInfo(w http.ResponseWriter, r *http.Request) error {
 		manage = g.Group{
 			h.Section(h.ID("icon"), h.Class("stack"),
 				h.H2(g.Text("Group icon")),
-				picturePicker(groupIcon(v.Chat, "avatar-l"), v.Chat.Icon != "", base+"/icon", base+"/icon/remove")),
+				picturePicker(groupIconImg(v.Chat, "avatar-l", true), v.Chat.Icon != "", base+"/icon", base+"/icon/remove")),
 			h.Form(h.ID("rename"), h.Method("post"), h.Action(base+"/rename"), h.Class("stack card"),
 				h.Label(g.Text("Name"), nameInput(v.Chat.Name)),
 				h.Button(h.Class("btn"), g.Text("Rename"))),
@@ -1227,13 +1192,13 @@ func (a *app) chatInfo(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if v.Chat.IsDM {
-		return a.chatPage(w, r, v.User, &v.Chat, h.Div(h.ID("info"), h.Class("pane-body stack"),
+		return a.chatShell(w, r, v.User, &v.Chat, false, h.Div(h.ID("info"), h.Class("pane-body stack"),
 			pageHeader(v.Title, backLink(base, "Back")),
 			h.P(g.Text("Direct message with "+v.Title+".")),
 			archiveForm(v),
 			stats))
 	}
-	return a.chatPage(w, r, v.User, &v.Chat, h.Div(h.ID("info"), h.Class("pane-body stack"),
+	return a.chatShell(w, r, v.User, &v.Chat, false, h.Div(h.ID("info"), h.Class("pane-body stack"),
 		pageHeader(v.Title, backLink(base, "Back")),
 		g.If(!v.Member, h.Form(h.ID("join"), h.Method("post"), h.Action(base+"/members/add"),
 			h.Input(h.Type("hidden"), h.Name("user"), h.Value(strconv.FormatInt(v.User.ID, 10))),
@@ -1417,7 +1382,7 @@ func (a *app) dm(w http.ResponseWriter, r *http.Request) error {
 		rows = append(rows, h.Li(h.ID(fmt.Sprintf("dm-user-%d", u.ID)),
 			h.Form(h.Method("post"), h.Action(pDM),
 				h.Input(h.Type("hidden"), h.Name("user"), h.Value(strconv.FormatInt(u.ID, 10))),
-				h.Button(h.Class("btn ghost user-pick"), avatar(u.ID, u.Username, u.Avatar, "avatar-s"), h.Span(g.Text(u.Username))))))
+				h.Button(h.Class("btn ghost user-pick"), avatarImg(u.ID, u.Username, u.Avatar, "avatar-s", true), h.Span(g.Text(u.Username))))))
 	}
 	var list g.Node = h.P(h.Class("muted"), g.Text("There is nobody else here yet."))
 	if len(rows) > 0 {
@@ -1544,7 +1509,7 @@ func (a *app) messageEdit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return a.chatPage(w, r, v.User, &v.Chat, h.Div(h.ID("edit"), h.Class("pane-body stack"),
+	return a.chatShell(w, r, v.User, &v.Chat, false, h.Div(h.ID("edit"), h.Class("pane-body stack"),
 		pageHeader("Edit message", backLink(chatPath(v.Chat.ID), v.Title)),
 		h.Form(h.Method("post"), h.Action(messagePath(v.Chat.ID, m.ID)+"/edit"), h.Class("stack"),
 			h.Textarea(h.ID("edit-body"), h.Name("body"), h.Rows("6"), h.Required(),
@@ -1576,7 +1541,8 @@ func (a *app) messageEditPost(w http.ResponseWriter, r *http.Request) error {
 		}); err != nil {
 			return serr.Wrap(err)
 		}
-		a.afterEdit(ctx, v.Chat, m)
+		a.refreshPreview(ctx, m)
+		a.notifyChat(ctx, v.Chat.ID)
 	}
 	http.Redirect(w, r, chatPath(v.Chat.ID), http.StatusSeeOther)
 	return nil
@@ -1595,13 +1561,6 @@ func (a *app) messageDelete(w http.ResponseWriter, r *http.Request) error {
 	}
 	http.Redirect(w, r, chatPath(v.Chat.ID), http.StatusSeeOther)
 	return nil
-}
-
-// afterEdit runs after a message's text was changed. It is the only place
-// for the side effects of an edit.
-func (a *app) afterEdit(ctx context.Context, chat Chat, msg Message) {
-	a.refreshPreview(ctx, msg)
-	a.notifyChat(ctx, chat.ID)
 }
 
 // deleteMessage is the only place a message is removed. Deletes are hard

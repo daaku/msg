@@ -179,7 +179,7 @@ func (a *app) serviceWorker(w http.ResponseWriter, r *http.Request) error {
 // Which hint and controls show depends on the push-* class main.js puts on
 // <body>.
 func (a *app) settingsNotifications(r *http.Request, u *User) (g.Node, error) {
-	subs, err := a.pushSubsOf(r.Context(), u.ID)
+	subs, err := a.q.PushSubsByUser(r.Context(), u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +268,7 @@ func (a *app) pushMessage(chat Chat, msg Message) {
 }
 
 func (a *app) pushMessageNow(ctx context.Context, chat Chat, msg Message) error {
-	ids, err := a.memberIDs(ctx, chat.ID)
+	ids, err := a.q.MemberIDs(ctx, chat.ID)
 	if err != nil {
 		return err
 	}
@@ -281,7 +281,7 @@ func (a *app) pushMessageNow(ctx context.Context, chat Chat, msg Message) error 
 	if len(to) == 0 {
 		return nil
 	}
-	subs, err := a.pushSubsOf(ctx, to...)
+	subs, err := a.q.PushSubsByUsers(ctx, to)
 	if err != nil {
 		return err
 	}
@@ -298,7 +298,7 @@ func (a *app) pushMessageNow(ctx context.Context, chat Chat, msg Message) error 
 
 // pushTo sends payload to every device of the user. It does not block.
 func (a *app) pushTo(userID int64, payload []byte) {
-	subs, err := a.pushSubsOf(a.ctx, userID)
+	subs, err := a.q.PushSubsByUsers(a.ctx, []int64{userID})
 	if err != nil {
 		if a.ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "push to user %d: %+v\n", userID, err)
@@ -306,11 +306,6 @@ func (a *app) pushTo(userID int64, payload []byte) {
 		return
 	}
 	a.pushSubs(subs, payload)
-}
-
-// pushSubsOf returns the push subscriptions of the given users.
-func (a *app) pushSubsOf(ctx context.Context, userIDs ...int64) ([]PushSubscription, error) {
-	return a.q.PushSubsByUsers(ctx, userIDs)
 }
 
 // pushSubs sends payload to each subscription in the background, at most
@@ -555,7 +550,7 @@ func (a *app) startSnoozes() {
 
 // snoozeRound fires the reminders that are due, oldest first.
 func (a *app) snoozeRound(ctx context.Context) {
-	due, err := a.snoozesDue(ctx, a.now())
+	due, err := a.q.SnoozesDue(ctx, ts(a.now()))
 	if err != nil {
 		if ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "snoozes due: %+v\n", err)
@@ -567,11 +562,6 @@ func (a *app) snoozeRound(ctx context.Context) {
 			fmt.Fprintf(os.Stderr, "snooze %d/%d: %+v\n", s.MessageID, s.UserID, err)
 		}
 	}
-}
-
-// snoozesDue returns up to 100 snoozes due at now, oldest first.
-func (a *app) snoozesDue(ctx context.Context, now time.Time) ([]Snooze, error) {
-	return a.q.SnoozesDue(ctx, ts(now))
 }
 
 // fireSnooze sends one reminder. Taking the row first, guarded by its due
@@ -607,10 +597,11 @@ func (a *app) fireSnooze(ctx context.Context, s Snooze) error {
 // reminderPayload is the notification for a snoozed message, titled with
 // the chat as the user sees it.
 func (a *app) reminderPayload(ctx context.Context, userID int64, msg fullMessage) ([]byte, error) {
-	title, err := a.chatName(ctx, msg.Chat, &User{ID: userID})
+	other, err := a.dmOther(ctx, msg.Chat, &User{ID: userID})
 	if err != nil {
 		return nil, err
 	}
+	title := a.chatTitle(msg.Chat, &User{ID: userID}, other.Username)
 	b, err := json.Marshal(pushPayload{
 		Title: "Reminder · " + title,
 		Body:  msg.Author.Username + ": " + pushSnippet(msg),

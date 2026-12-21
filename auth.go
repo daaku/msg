@@ -111,17 +111,12 @@ func (a *app) waUserFor(ctx context.Context, handle []byte, name string, userID 
 	if userID == 0 {
 		return u, nil
 	}
-	rows, err := a.credentials(ctx, userID)
+	rows, err := a.q.CredentialsByUser(ctx, userID)
 	if err != nil {
 		return u, err
 	}
 	u.creds, err = decodeCredentials(rows)
 	return u, err
-}
-
-// credentials returns the passkeys of userID, oldest first.
-func (a *app) credentials(ctx context.Context, userID int64) ([]Credential, error) {
-	return a.q.CredentialsByUser(ctx, userID)
 }
 
 // inviteUser is the passkey user an invite registers: the existing user
@@ -434,24 +429,8 @@ func (a *app) createInvite(ctx context.Context, q *Queries, p inviteParams) (Inv
 	return q.InviteCreate(ctx, arg)
 }
 
-// pendingLinks returns the live add passkey links of userID, newest first.
-func (a *app) pendingLinks(ctx context.Context, q *Queries, userID int64) ([]Invite, error) {
-	return q.InvitesPendingForUser(ctx, InvitesPendingForUserParams{UserID: new(userID), Now: ts(a.now())})
-}
-
-// revokeLink deletes the add passkey link id of userID, reporting whether
-// there was one.
-func (a *app) revokeLink(ctx context.Context, id, userID int64) (bool, error) {
-	n, err := a.q.InviteRevokeForUser(ctx, InviteRevokeForUserParams{ID: id, UserID: new(userID)})
-	return n > 0, serr.Wrap(err)
-}
-
 func invitePath(token string) string {
 	return pInvite + url.PathEscape(token)
-}
-
-func (a *app) inviteURL(inv Invite) string {
-	return a.cfg.PublicURL + invitePath(inv.Token)
 }
 
 // inviteFor loads the live invite named in the request path and marks the
@@ -588,7 +567,7 @@ func (a *app) bootstrap(ctx context.Context) error {
 	if err != nil || inv == nil {
 		return err
 	}
-	fmt.Println("Bootstrap admin:", a.inviteURL(*inv))
+	fmt.Println("Bootstrap admin:", a.cfg.PublicURL+invitePath(inv.Token))
 	return nil
 }
 
@@ -651,7 +630,7 @@ func passkeyList(creds []Credential, current int64, deleteAction string, canDele
 // as a whole when focused.
 func (a *app) copyField(id string, inv Invite) g.Node {
 	return h.Input(h.ID(id), h.Type("text"), h.ReadOnly(), h.Data("copy", ""),
-		h.Value(a.inviteURL(inv)), h.Aria("label", "Link"))
+		h.Value(a.cfg.PublicURL+invitePath(inv.Token)), h.Aria("label", "Link"))
 }
 
 // linkList renders pending add passkey links, each with a copyable URL, its
@@ -678,7 +657,9 @@ type settingsSection func(r *http.Request, u *User) (g.Node, error)
 // settingsSections are the sections of the settings page, in order. Later
 // features append to this list.
 func (a *app) settingsSections() []settingsSection {
-	return []settingsSection{a.settingsPicture, a.settingsPasskeys, a.settingsDevices, a.settingsDesktop, a.settingsNotifications, a.settingsStats}
+	return []settingsSection{a.settingsPicture, a.settingsPasskeys, a.settingsDevices, a.settingsDesktop, a.settingsNotifications, func(r *http.Request, u *User) (g.Node, error) {
+		return a.userStatsSection(r.Context(), u.ID)
+	}}
 }
 
 func (a *app) settings(w http.ResponseWriter, r *http.Request) error {
@@ -723,7 +704,7 @@ const (
 func (a *app) settingsPicture(r *http.Request, u *User) (g.Node, error) {
 	return h.Section(h.ID("picture"), h.Class("stack"),
 		h.H2(g.Text("Profile picture")),
-		picturePicker(avatar(u.ID, u.Username, u.Avatar, "avatar-l"), u.Avatar != "",
+		picturePicker(avatarImg(u.ID, u.Username, u.Avatar, "avatar-l", true), u.Avatar != "",
 			pSettingsAvatar, pSettingsAvatarDel),
 	), nil
 }
@@ -832,7 +813,7 @@ func servePicture(w http.ResponseWriter, img []byte) {
 }
 
 func (a *app) settingsPasskeys(r *http.Request, u *User) (g.Node, error) {
-	creds, err := a.credentials(r.Context(), u.ID)
+	creds, err := a.q.CredentialsByUser(r.Context(), u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -844,7 +825,7 @@ func (a *app) settingsPasskeys(r *http.Request, u *User) (g.Node, error) {
 }
 
 func (a *app) settingsDevices(r *http.Request, u *User) (g.Node, error) {
-	links, err := a.pendingLinks(r.Context(), a.q, u.ID)
+	links, err := a.q.InvitesPendingForUser(r.Context(), InvitesPendingForUserParams{UserID: new(u.ID), Now: ts(a.now())})
 	if err != nil {
 		return nil, err
 	}
@@ -982,7 +963,7 @@ func (a *app) settingsLink(w http.ResponseWriter, r *http.Request) error {
 	user := userFrom(ctx)
 	var full bool
 	err := a.tx(ctx, func(q *Queries) error {
-		links, err := a.pendingLinks(ctx, q, user.ID)
+		links, err := q.InvitesPendingForUser(ctx, InvitesPendingForUserParams{UserID: new(user.ID), Now: ts(a.now())})
 		if err != nil {
 			return err
 		}
@@ -1019,11 +1000,11 @@ func (a *app) settingsLinkRevoke(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	found, err := a.revokeLink(ctx, id, user.ID)
+	n, err := a.q.InviteRevokeForUser(ctx, InviteRevokeForUserParams{ID: id, UserID: new(user.ID)})
 	if err != nil {
-		return err
+		return serr.Wrap(err)
 	}
-	if !found {
+	if n == 0 {
 		return httpErr(http.StatusNotFound, "Not found.")
 	}
 	return a.flash(w, r, pSettings+"#devices", Flash{Kind: flashSuccess, Content: "Link revoked."})
@@ -1261,11 +1242,11 @@ func (a *app) adminUser(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.Header().Set("Cache-Control", "no-store") // holds recovery links
 	self := target.ID == userFrom(ctx).ID
-	creds, err := a.credentials(ctx, target.ID)
+	creds, err := a.q.CredentialsByUser(ctx, target.ID)
 	if err != nil {
 		return err
 	}
-	links, err := a.pendingLinks(ctx, a.q, target.ID)
+	links, err := a.q.InvitesPendingForUser(ctx, InvitesPendingForUserParams{UserID: new(target.ID), Now: ts(a.now())})
 	if err != nil {
 		return err
 	}
@@ -1402,11 +1383,11 @@ func (a *app) adminUserLinkRevoke(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	found, err := a.revokeLink(ctx, id, target.ID)
+	n, err := a.q.InviteRevokeForUser(ctx, InviteRevokeForUserParams{ID: id, UserID: new(target.ID)})
 	if err != nil {
-		return err
+		return serr.Wrap(err)
 	}
-	if !found {
+	if n == 0 {
 		return httpErr(http.StatusNotFound, "Not found.")
 	}
 	return a.flash(w, r, adminUserPath(target.ID)+"#recovery", Flash{

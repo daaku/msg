@@ -141,7 +141,7 @@ generated on first start and stored in `config`.
   methods. Nullable columns are `*T` (`emit_pointers_for_null_types`).
   No ORM, no `Include`: a query returns a flat row and callers assemble
   relations in Go (`loadLatest`, `assembleMessages`). A query used in more
-  than one place gets a helper (`a.credentials`, `a.pendingLinks`), not
+  than one place gets a helper, not
   a copy. Missing rows are `sql.ErrNoRows`; constraint failures are
   `isUniqueErr`.
 - `a.db` is a shared `*sql.DB`, `a.q` its `*Queries`. Multi-statement
@@ -258,7 +258,8 @@ dialog is open, `refresh()` waits, or a morph wipes the canvas.
 
 - `a.afterMessage(ctx, chat, msg)` runs after a message commits - the only
   place for its side effects (ping, link preview, push). Add there.
-- `a.afterEdit(ctx, chat, msg)`: same for edits (ping, preview refresh).
+- Editing a message calls `a.refreshPreview` then `a.notifyChat` in
+  `messageEditPost`.
 - `a.deleteMessage(ctx, chat, msg)`: the only place a message is removed;
   also removes its file, preview image and S3 objects. Deletes are hard.
 - `a.messageMenu(...)` builds the per-message popover (`m{id}-menu`).

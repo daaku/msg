@@ -242,7 +242,8 @@ func partCount(size int64) int { return int((size + partSize - 1) / partSize) }
 func (a *app) uploadInit(r *http.Request, in uploadInitIn) (any, error) {
 	ctx := r.Context()
 	user := userFrom(ctx)
-	chat, member, _, err := a.chatAccess(ctx, user, in.Chat)
+	chat, row, _, err := a.chatAccessRow(ctx, user, in.Chat)
+	member := row != nil
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +340,8 @@ func (a *app) uploadComplete(r *http.Request, in uploadFileIn) (any, error) {
 	}
 	file := *f
 	// The user must still be a member now, not only when the upload began.
-	chat, member, _, err := a.chatAccess(ctx, user, file.ChatID)
+	chat, row, _, err := a.chatAccessRow(ctx, user, file.ChatID)
+	member := row != nil
 	if err != nil {
 		if httpStatus(err) == http.StatusNotFound {
 			a.dropUpload(ctx, file)
@@ -456,7 +458,7 @@ func (a *app) fileRedirect(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return serr.Wrap(err)
 	}
-	if _, _, _, err := a.chatAccess(ctx, user, file.ChatID); err != nil {
+	if _, _, _, err := a.chatAccessRow(ctx, user, file.ChatID); err != nil {
 		return err
 	}
 	var size int64
@@ -788,7 +790,7 @@ func (a *app) chatMedia(w http.ResponseWriter, r *http.Request) error {
 			g.If(tf.Kind == kindVideo, h.Span(h.Class("album-play"), icon("play")))))
 	}
 	at := at(m.CreatedAt)
-	return a.chatPage(w, r, v.User, &v.Chat, h.Div(h.ID("gallery"), h.Class("gallery"),
+	return a.chatShell(w, r, v.User, &v.Chat, false, h.Div(h.ID("gallery"), h.Class("gallery"),
 		// The chat's own header, with the back link always shown. ?m= shows
 		// enough of the chat to hold the album and jumps to it.
 		h.Header(h.ID("gallery-head"), h.Class("pane-head gallery-head"),
@@ -1418,17 +1420,12 @@ func (a *app) mediaOnce(ctx context.Context) bool {
 	return true
 }
 
-// resetProcessing puts back the files a stopped worker was converting.
-func (a *app) resetProcessing(ctx context.Context) error {
-	return serr.Wrap(a.q.FilesResetProcessing(ctx))
-}
-
 // startMedia recovers from a previous run and starts the workers.
 func (a *app) startMedia() error {
 	if err := os.RemoveAll(a.tmpDir()); err != nil {
 		return serr.Wrap(err)
 	}
-	if err := a.resetProcessing(a.ctx); err != nil {
+	if err := a.q.FilesResetProcessing(a.ctx); err != nil {
 		return err
 	}
 	for _, name := range []string{"magick", "ffmpeg", "ffprobe"} {

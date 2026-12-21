@@ -278,13 +278,10 @@ func (c *s3Client) createMultipart(ctx context.Context, key string, meta http.He
 	return out.UploadID, nil
 }
 
-func s3PartQuery(uploadID string, n int) url.Values {
-	return url.Values{"partNumber": {strconv.Itoa(n)}, "uploadId": {uploadID}}
-}
-
 // presignPart returns the URL a browser PUTs part n to.
 func (c *s3Client) presignPart(key, uploadID string, n int, expires time.Duration) string {
-	return c.presign(http.MethodPut, key, s3PartQuery(uploadID, n), c.now(), expires)
+	return c.presign(http.MethodPut, key,
+		url.Values{"partNumber": {strconv.Itoa(n)}, "uploadId": {uploadID}}, c.now(), expires)
 }
 
 func (c *s3Client) listParts(ctx context.Context, key, uploadID string) ([]s3Part, error) {

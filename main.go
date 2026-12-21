@@ -128,11 +128,6 @@ var resolutions = map[string]int{
 	"480p":  854,
 }
 
-// loadConfig parses the configuration from the environment.
-func loadConfig() (config, error) {
-	return parseConfig(os.Getenv)
-}
-
 func parseConfig(getenv func(string) string) (config, error) {
 	var errs []error
 	get := func(key, def string) string {
@@ -365,7 +360,7 @@ func newApp(ctx context.Context, cfg config) (*app, error) {
 		now:          time.Now,
 		wa:           wa,
 		hub:          newHub(),
-		pairs:        newPairs(),
+		pairs:        &pairs{m: map[string]pairing{}, wake: make(chan struct{})},
 		mediaWake:    make(chan struct{}, 1),
 		pushSem:      make(chan struct{}, pushConcurrency),
 		secrets:      map[string][]byte{},
@@ -392,10 +387,6 @@ func newApp(ctx context.Context, cfg config) (*app, error) {
 		return nil, err
 	}
 	return a, nil
-}
-
-func (a *app) close() error {
-	return serr.Wrap(a.db.Close())
 }
 
 // database
@@ -795,7 +786,7 @@ func (a *app) handler() http.Handler {
 }
 
 func run(ctx context.Context) error {
-	cfg, err := loadConfig()
+	cfg, err := parseConfig(os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -809,11 +800,11 @@ func run(ctx context.Context) error {
 		fmt.Printf("using built in fake S3 in %s; not for production\n", a.fakeS3.dir)
 	}
 	if err := a.s3.selfCheck(ctx, cfg.S3URLValidity); err != nil {
-		_ = a.close()
+		_ = a.db.Close()
 		return err
 	}
 	if err := a.bootstrap(ctx); err != nil {
-		_ = a.close()
+		_ = a.db.Close()
 		return err
 	}
 	a.startJanitor()
@@ -822,13 +813,13 @@ func run(ctx context.Context) error {
 	if err := a.startMedia(); err != nil {
 		cancel()
 		a.bg.Wait()
-		_ = a.close()
+		_ = a.db.Close()
 		return err
 	}
 	serveErr := lands.ListenAndServe(a.ctx, defaultAddr, a.handler())
 	cancel()
 	a.bg.Wait()
-	if err := a.close(); err != nil && serveErr == nil {
+	if err := a.db.Close(); err != nil && serveErr == nil {
 		return err
 	}
 	return serr.Wrap(serveErr)

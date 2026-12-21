@@ -173,12 +173,6 @@ func (c *client) with(fn func(st *state)) error {
 	return saveState(c.path, c.st)
 }
 
-func (c *client) lastEventID() int64 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.st.LastEventID
-}
-
 func (c *client) do(hc *http.Client, req *http.Request) (*http.Response, error) {
 	c.mu.Lock()
 	req.AddCookie(&http.Cookie{Name: "s", Value: c.st.Token})
@@ -357,7 +351,10 @@ func (w *watcher) stream(ctx context.Context) error {
 		return err
 	}
 	req.Header.Set("Accept", "text/event-stream")
-	if id := w.c.lastEventID(); id > 0 {
+	w.c.mu.Lock()
+	id := w.c.st.LastEventID
+	w.c.mu.Unlock()
+	if id > 0 {
 		req.Header.Set("Last-Event-ID", strconv.FormatInt(id, 10))
 	}
 	// The watchdog covers the connect and the wait for headers too: on a

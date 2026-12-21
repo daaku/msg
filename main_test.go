@@ -117,7 +117,7 @@ func newTestAppIn(t *testing.T, dir string) *testApp {
 	ensure.Nil(t, err)
 	t.Cleanup(func() {
 		a.bg.Wait() // background sends stop with t.Context, before the database closes
-		ensure.Nil(t, a.close())
+		ensure.Nil(t, a.db.Close())
 	})
 	a.now = func() time.Time { return testNow }
 	fp := &fakePush{}

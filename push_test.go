@@ -30,7 +30,7 @@ func (ta *testApp) subscribe(u *testUser, endpoint string) {
 
 func (ta *testApp) subs(userID int64) []PushSubscription {
 	ta.t.Helper()
-	subs, err := ta.app.pushSubsOf(ta.t.Context(), userID)
+	subs, err := ta.app.q.PushSubsByUser(ta.t.Context(), userID)
 	ensure.Nil(ta.t, err)
 	return subs
 }
@@ -67,7 +67,7 @@ func TestPushSubscriber(t *testing.T) {
 	cfg := newTestApp(t).app.cfg
 	a, err := newApp(t.Context(), cfg)
 	ensure.Nil(t, err)
-	defer a.close()
+	defer a.db.Close()
 	c := a.push.(*webpush.Client)
 	ensure.DeepEqual(t, c.Subscriber, "https://localhost:8080")
 	ensure.DeepEqual(t, c.TTL, 24*time.Hour)
@@ -368,7 +368,7 @@ func (ta *testApp) snooze(u *testUser, chat Chat, m Message, when string, opts .
 
 func (ta *testApp) snoozeRows() []Snooze {
 	ta.t.Helper()
-	rows, err := ta.app.snoozesDue(ta.t.Context(), time.Unix(1<<62, 0))
+	rows, err := ta.app.q.SnoozesDue(ta.t.Context(), ts(time.Unix(1<<62, 0)))
 	ensure.Nil(ta.t, err)
 	return rows
 }
@@ -613,7 +613,7 @@ func TestSnoozeMovedBeforeFiring(t *testing.T) {
 	ensure.DeepEqual(t, ta.snooze(alice, chat, m, "1h"), http.StatusSeeOther)
 
 	ta.app.now = func() time.Time { return testNow.Add(time.Hour) }
-	due, err := ta.app.snoozesDue(ctx, ta.app.now())
+	due, err := ta.app.q.SnoozesDue(ctx, ts(ta.app.now()))
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, len(due), 1)
 	// moved to later in between

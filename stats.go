@@ -99,11 +99,6 @@ func (a *app) userStatsSection(ctx context.Context, userID int64) (g.Node, error
 	return h.Section(h.ID("stats"), h.Class("stack"), h.H2(g.Text("Stats")), userStatsList(s)), nil
 }
 
-// settingsStats is the viewer's own stats on the settings page.
-func (a *app) settingsStats(r *http.Request, u *User) (g.Node, error) {
-	return a.userStatsSection(r.Context(), u.ID)
-}
-
 // chatStatsSection is the Stats section of a chat's info page. The info page
 // is only shown to those who may see the chat's stats.
 func (a *app) chatStatsSection(ctx context.Context, chatID int64) (g.Node, error) {

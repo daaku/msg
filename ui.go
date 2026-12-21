@@ -111,21 +111,11 @@ func avatarPath(userID int64, name string) string {
 	return pAvatar + strconv.FormatInt(userID, 10) + "/" + name
 }
 
-// avatar renders a user's profile picture as a circle. A user without one
-// gets their initial on a colour of their own. name is users.avatar, and
-// size is "" or one of the avatar-* classes in main.css.
-func avatar(userID int64, username, name, size string) g.Node {
-	return avatarImg(userID, username, name, size, true)
-}
-
-// avatarNow is avatar for the chat list and the pane header, which are on
-// screen as soon as the page is. Their pictures load right away, so that
-// they are already in the first frame the page transition captures. A lazy
-// picture is missing there and blinks as the transition fades to it.
-func avatarNow(userID int64, username, name, size string) g.Node {
-	return avatarImg(userID, username, name, size, false)
-}
-
+// avatarImg renders a user's profile picture as a circle. A user without
+// one gets their initial on a colour of their own. name is users.avatar,
+// and size is "" or one of the avatar-* classes in main.css. A non lazy
+// picture (chat list and pane header) loads right away, so it is already
+// in the first frame the page transition captures; a lazy one blinks.
 func avatarImg(userID int64, username, name, size string, lazy bool) g.Node {
 	class := "avatar"
 	if size != "" {
@@ -159,18 +149,10 @@ func chatIconPath(c Chat) string {
 	return chatPath(c.ID) + "/icon/" + c.Icon
 }
 
-// groupIcon renders a group's icon as a circle, or the people mark when the
-// group has none. size is "" or one of the avatar-* classes.
-func groupIcon(c Chat, size string) g.Node {
-	return groupIconImg(c, size, true)
-}
-
-// groupIconNow is groupIcon for the chat list and the pane header, as
-// avatarNow is for avatar.
-func groupIconNow(c Chat, size string) g.Node {
-	return groupIconImg(c, size, false)
-}
-
+// groupIconImg renders a group's icon as a circle, or the people mark
+// when the group has none. size is "" or one of the avatar-* classes; a
+// non lazy icon (chat list and pane header) loads right away, as with
+// avatarImg.
 func groupIconImg(c Chat, size string, lazy bool) g.Node {
 	class := "avatar"
 	if size != "" {

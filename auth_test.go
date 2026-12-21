@@ -137,7 +137,7 @@ func TestInviteAccept(t *testing.T) {
 	ensure.DeepEqual(t, *bob.InvitedBy, inviter.ID)
 	ensure.DeepEqual(t, bob.CreatedAt, testNow.Unix())
 
-	creds, err := ta.app.credentials(ctx, bob.ID)
+	creds, err := ta.app.q.CredentialsByUser(ctx, bob.ID)
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, len(creds), 1)
 	ensure.DeepEqual(t, creds[0].CredentialID, cred.ID)
@@ -275,7 +275,7 @@ func TestAddPasskeyLink(t *testing.T) {
 	w, auth, cred := ta.acceptInvite(inv)
 	ensure.DeepEqual(t, w.Code, http.StatusSeeOther, w.Body.String())
 	ensure.DeepEqual(t, countRows(t, ta, "users"), 1)
-	creds, err := ta.app.credentials(ctx, bob.ID)
+	creds, err := ta.app.q.CredentialsByUser(ctx, bob.ID)
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, len(creds), 2)
 
@@ -509,7 +509,7 @@ func (ta *testApp) addPasskey(u *testUser) (*httptest.ResponseRecorder, *virtual
 
 func pendingLinks(t *testing.T, ta *testApp, userID int64) []Invite {
 	t.Helper()
-	links, err := ta.app.pendingLinks(t.Context(), ta.app.q, userID)
+	links, err := ta.app.q.InvitesPendingForUser(t.Context(), InvitesPendingForUserParams{UserID: new(userID), Now: ts(ta.app.now())})
 	ensure.Nil(t, err)
 	return links
 }
@@ -807,7 +807,7 @@ func TestInvitesCreate(t *testing.T) {
 
 	page = ta.get(pInvites, ta.as(alice)).Body.String()
 	ensure.StringContains(t, page, fmt.Sprintf(`id="invite-%d"`, inv.ID))
-	ensure.StringContains(t, page, `value="`+ta.app.inviteURL(inv)+`"`)
+	ensure.StringContains(t, page, `value="`+ta.app.cfg.PublicURL+invitePath(inv.Token)+`"`)
 	ensure.StringContains(t, page, "data-copy")
 	ensure.StringContains(t, page, "expires in 7 days")
 	ensure.StringContains(t, page, `action="/invites/revoke"`)
@@ -1152,7 +1152,7 @@ func TestAdminRecovery(t *testing.T) {
 	ensure.DeepEqual(t, *link.CreatedBy, admin.ID)
 	ensure.DeepEqual(t, link.ExpiresAt, testNow.Add(24*time.Hour).Unix())
 	page = ta.get(base, ta.as(admin)).Body.String()
-	ensure.StringContains(t, page, `value="`+ta.app.inviteURL(link)+`"`)
+	ensure.StringContains(t, page, `value="`+ta.app.cfg.PublicURL+invitePath(link.Token)+`"`)
 	ensure.StringContains(t, page, "data-copy")
 	ensure.StringContains(t, page, `action="`+base+`/link/revoke"`)
 	ensure.DeepEqual(t, invitesSent(t, ta, admin.ID), int64(0))

@@ -238,7 +238,7 @@ func TestVideoConversionCancelledOnShutdown(t *testing.T) {
 	ensure.DeepEqual(t, f.Status, statusProcessing)
 	ensure.True(t, ta.objectMissing(fileKey(f, "converted")))
 	// and is picked up again after a restart
-	ensure.Nil(t, ta.app.resetProcessing(t.Context()))
+	ensure.Nil(t, ta.app.q.FilesResetProcessing(t.Context()))
 	ensure.DeepEqual(t, ta.file(id).Status, statusPending)
 	ta.app.beforeConvert = nil
 	ta.runMedia()

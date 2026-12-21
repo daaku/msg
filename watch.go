@@ -53,10 +53,6 @@ type pairs struct {
 	wake chan struct{} // closed and replaced on every approval
 }
 
-func newPairs() *pairs {
-	return &pairs{m: map[string]pairing{}, wake: make(chan struct{})}
-}
-
 func (p *pairs) approve(code, token string, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

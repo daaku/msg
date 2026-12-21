@@ -176,7 +176,7 @@ func TestAuthorisationMatrix(t *testing.T) {
 	dmFile := ta.upload(member, m.dm, "private.bin", []byte("secret"))
 	dmMsg := ta.newMessage(m.dm, member, "just between us")
 	ta.subscribe(member, "https://push.example/member")
-	subs, err := ta.app.pushSubsOf(ctx, member.ID)
+	subs, err := ta.app.q.PushSubsByUser(ctx, member.ID)
 	ensure.Nil(t, err)
 	memberSub := subs[0].ID
 	g, dm := chatPath(m.g.ID), chatPath(m.dm.ID)
@@ -331,7 +331,7 @@ func TestAuthorisationMatrix(t *testing.T) {
 			req: func(r role) *http.Request {
 				if r == rMember { // remove a spare one, keep memberSub for the others
 					ta.subscribe(member, "https://push.example/spare")
-					subs, err := ta.app.pushSubsOf(ctx, member.ID)
+					subs, err := ta.app.q.PushSubsByUser(ctx, member.ID)
 					ensure.Nil(t, err)
 					return m.form(http.MethodPost, pPushUnsubscribe, "id", idStr(subs[len(subs)-1].ID))
 				}
