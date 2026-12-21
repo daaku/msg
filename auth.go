@@ -18,14 +18,15 @@ import (
 	"strings"
 	"time"
 
+	"database/sql"
 	"github.com/LumenResearch/uasurfer"
 	"github.com/daaku/serr"
 	"github.com/daaku/sookie"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
-	"github.com/skudra-go/ant"
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
+	"modernc.org/sqlite"
 )
 
 const (
@@ -54,6 +55,12 @@ func validUsername(s string) (string, error) {
 		return "", errors.New(msgUsernameRule)
 	}
 	return s, nil
+}
+
+// isUniqueErr reports whether err is an SQLite constraint violation.
+func isUniqueErr(err error) bool {
+	se, ok := errors.AsType[*sqlite.Error](err)
+	return ok && se.Code()&0xff == 19 // SQLITE_CONSTRAINT
 }
 
 func randBytes(n int) []byte {
@@ -89,7 +96,7 @@ func (u waUser) WebAuthnName() string                       { return u.name }
 func (u waUser) WebAuthnDisplayName() string                { return u.name }
 func (u waUser) WebAuthnCredentials() []webauthn.Credential { return u.creds }
 
-func decodeCredentials(rows []*Credential) ([]webauthn.Credential, error) {
+func decodeCredentials(rows []Credential) ([]webauthn.Credential, error) {
 	creds := make([]webauthn.Credential, len(rows))
 	for i, row := range rows {
 		if err := json.Unmarshal(row.Credential, &creds[i]); err != nil {
@@ -114,17 +121,13 @@ func (a *app) waUserFor(ctx context.Context, handle []byte, name string, userID 
 }
 
 // credentials returns the passkeys of userID, oldest first.
-func (a *app) credentials(ctx context.Context, userID int64) ([]*Credential, error) {
-	creds, err := a.db.Credentials.
-		Where(ant.Eq(&Credentials.UserID, userID)).
-		OrderBy(&Credentials.ID).
-		All(ctx)
-	return creds, serr.Wrap(err)
+func (a *app) credentials(ctx context.Context, userID int64) ([]Credential, error) {
+	return a.q.CredentialsByUser(ctx, userID)
 }
 
 // inviteUser is the passkey user an invite registers: the existing user
 // of an add passkey link, or the user a sign up link will create.
-func (a *app) inviteUser(ctx context.Context, inv *Invite) (waUser, error) {
+func (a *app) inviteUser(ctx context.Context, inv Invite) (waUser, error) {
 	var userID int64
 	if inv.UserID != nil {
 		userID = *inv.UserID
@@ -174,17 +177,18 @@ func (a *app) finishRegistration(w http.ResponseWriter, r *http.Request, u waUse
 }
 
 // newCredential builds the row for a freshly registered passkey.
-func (a *app) newCredential(r *http.Request, userID int64, cred *webauthn.Credential) (*Credential, error) {
+func (a *app) newCredential(r *http.Request, userID int64, cred *webauthn.Credential) (Credential, error) {
 	credJSON, err := json.Marshal(cred)
 	if err != nil {
-		return nil, serr.Wrap(err)
+		return Credential{}, serr.Wrap(err)
 	}
-	return &Credential{
+	return Credential{
 		UserID:       userID,
 		CredentialID: cred.ID,
 		Credential:   credJSON,
 		Label:        deviceLabel(r),
-		LastUsedAt:   unixTime(a.now()),
+		CreatedAt:    ts(a.now()),
+		LastUsedAt:   ts(a.now()),
 	}, nil
 }
 
@@ -270,18 +274,15 @@ func (a *app) withSession(w http.ResponseWriter, r *http.Request) (*http.Request
 		}
 		return r, nil
 	}
-	user, err := a.db.Users.
-		Where(
-			ant.Eq(&Users.ID, s.UserID),
-			ant.Has(&Users.Credentials, ant.Eq(&Credentials.ID, s.CredentialID))).
-		Single(r.Context())
-	if errors.Is(err, ant.ErrNotFound) {
+	u, err := a.q.UserBySession(r.Context(), UserBySessionParams{UserID: s.UserID, CredentialID: s.CredentialID})
+	if errors.Is(err, sql.ErrNoRows) {
 		sookie.Del(w, r, c)
 		return r, nil
 	}
 	if err != nil {
 		return r, serr.Wrap(err)
 	}
+	user := &u
 	if a.now().Unix()-s.IssuedAt > int64(sessionRenew.Seconds()) {
 		if err := a.setSession(w, s.UserID, s.CredentialID); err != nil {
 			return r, err
@@ -355,31 +356,29 @@ func (a *app) signInPost(w http.ResponseWriter, r *http.Request) error {
 		return fail("The passkey response was not understood.")
 	}
 
-	var user *User
+	var user User
 	var lookupErr error
 	_, cred, err := a.wa.ValidatePasskeyLogin(
 		func(rawID, userHandle []byte) (webauthn.User, error) {
-			user, lookupErr = a.db.Users.
-				Where(ant.Col(&Users.Handle).Eq(userHandle)).
-				Single(ctx)
-			if lookupErr != nil {
-				return nil, lookupErr
+			u, err := a.q.UserByHandle(ctx, userHandle)
+			if err != nil {
+				lookupErr = err
+				return nil, err
 			}
+			user = u
 			var wu waUser
-			wu, lookupErr = a.waUserFor(ctx, user.Handle, user.Username, user.ID)
+			wu, lookupErr = a.waUserFor(ctx, u.Handle, u.Username, u.ID)
 			return wu, lookupErr
 		}, data, parsed)
-	if lookupErr != nil && !errors.Is(lookupErr, ant.ErrNotFound) {
+	if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
 		return serr.Wrap(lookupErr)
 	}
 	if err != nil {
 		return fail("This passkey is not registered here.")
 	}
 
-	row, err := a.db.Credentials.
-		Where(ant.Col(&Credentials.CredentialID).Eq(cred.ID)).
-		Single(ctx)
-	if errors.Is(err, ant.ErrNotFound) || (err == nil && row.UserID != user.ID) {
+	row, err := a.q.CredentialByCredentialID(ctx, cred.ID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.UserID != user.ID) {
 		return fail("This passkey is not registered here.")
 	}
 	if err != nil {
@@ -389,13 +388,9 @@ func (a *app) signInPost(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return serr.Wrap(err)
 	}
-	_, err = a.db.Credentials.
-		Where(ant.Eq(&Credentials.ID, row.ID)).
-		Update(
-			ctx,
-			ant.Set(&Credentials.Credential, credJSON),
-			ant.Set(&Credentials.LastUsedAt, unixTime(a.now())))
-	if err != nil {
+	if err := a.q.CredentialUpdate(ctx, CredentialUpdateParams{
+		ID: row.ID, Credential: credJSON, LastUsedAt: ts(a.now()),
+	}); err != nil {
 		return serr.Wrap(err)
 	}
 	if err := a.setSession(w, user.ID, row.ID); err != nil {
@@ -421,51 +416,34 @@ type inviteParams struct {
 
 // createInvite stores a single use link. For a new user it reserves the
 // username and picks the handle the user will get.
-func (a *app) createInvite(ctx context.Context, db *AppDB, p inviteParams) (*Invite, error) {
+func (a *app) createInvite(ctx context.Context, q *Queries, p inviteParams) (Invite, error) {
 	now := a.now()
-	inv := &Invite{
+	arg := InviteCreateParams{
 		Token:     base64.RawURLEncoding.EncodeToString(randBytes(32)),
 		Username:  p.Username,
 		Handle:    randBytes(16),
 		PermAdmin: p.Admin,
-		ExpiresAt: unixTime(now.Add(p.TTL)),
+		CreatedAt: ts(now),
+		ExpiresAt: ts(now.Add(p.TTL)),
 	}
 	if p.CreatedBy != 0 {
-		inv.CreatedBy = new(p.CreatedBy)
+		arg.CreatedBy = new(p.CreatedBy)
 	}
 	if p.User != nil {
-		inv.Username = p.User.Username
-		inv.Handle = p.User.Handle
-		inv.UserID = new(p.User.ID)
-		inv.PermAdmin = false
+		arg.Username, arg.Handle, arg.UserID, arg.PermAdmin = p.User.Username, p.User.Handle, new(p.User.ID), false
 	}
-	return inv, serr.Wrap(db.Invites.Insert(ctx, inv))
-}
-
-// inviteLive matches the invites that have not expired.
-func (a *app) inviteLive() ant.Cond {
-	return ant.Gt(&Invites.ExpiresAt, unixTime(a.now()))
+	return q.InviteCreate(ctx, arg)
 }
 
 // pendingLinks returns the live add passkey links of userID, newest first.
-func (a *app) pendingLinks(ctx context.Context, db *AppDB, userID int64) ([]*Invite, error) {
-	links, err := db.Invites.
-		Where(
-			ant.Eq(&Invites.UserID, new(userID)),
-			a.inviteLive()).
-		OrderByDesc(&Invites.ID).
-		All(ctx)
-	return links, serr.Wrap(err)
+func (a *app) pendingLinks(ctx context.Context, q *Queries, userID int64) ([]Invite, error) {
+	return q.InvitesPendingForUser(ctx, InvitesPendingForUserParams{UserID: new(userID), Now: ts(a.now())})
 }
 
 // revokeLink deletes the add passkey link id of userID, reporting whether
 // there was one.
 func (a *app) revokeLink(ctx context.Context, id, userID int64) (bool, error) {
-	n, err := a.db.Invites.
-		Where(
-			ant.Eq(&Invites.ID, id),
-			ant.Eq(&Invites.UserID, new(userID))).
-		Delete(ctx)
+	n, err := a.q.InviteRevokeForUser(ctx, InviteRevokeForUserParams{ID: id, UserID: new(userID)})
 	return n > 0, serr.Wrap(err)
 }
 
@@ -473,22 +451,18 @@ func invitePath(token string) string {
 	return pInvite + url.PathEscape(token)
 }
 
-func (a *app) inviteURL(inv *Invite) string {
+func (a *app) inviteURL(inv Invite) string {
 	return a.cfg.PublicURL + invitePath(inv.Token)
 }
 
 // inviteFor loads the live invite named in the request path and marks the
 // response so the token does not leak through caches or referrers.
-func (a *app) inviteFor(w http.ResponseWriter, r *http.Request) (*Invite, error) {
+func (a *app) inviteFor(w http.ResponseWriter, r *http.Request) (Invite, error) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
-	inv, err := a.db.Invites.
-		Where(
-			ant.Eq(&Invites.Token, r.PathValue("token")),
-			a.inviteLive()).
-		Single(r.Context())
-	if errors.Is(err, ant.ErrNotFound) {
-		return inv, httpErr(http.StatusNotFound, msgInviteInvalid)
+	inv, err := a.q.InviteByToken(r.Context(), InviteByTokenParams{Token: r.PathValue("token"), Now: ts(a.now())})
+	if errors.Is(err, sql.ErrNoRows) {
+		return Invite{}, httpErr(http.StatusNotFound, msgInviteInvalid)
 	}
 	return inv, serr.Wrap(err)
 }
@@ -540,39 +514,41 @@ func (a *app) invitePost(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	var row *Credential
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
+	var row Credential
+	err = a.tx(ctx, func(q *Queries) error {
 		// Deleting the invite first is what makes the link single use.
-		deleted, err := tx.Invites.
-			Where(
-				ant.Eq(&Invites.Token, inv.Token),
-				a.inviteLive()).
-			DeleteReturning(ctx)
+		used, err := q.InviteUse(ctx, InviteUseParams{Token: inv.Token, Now: ts(a.now())})
+		if errors.Is(err, sql.ErrNoRows) {
+			return httpErr(http.StatusNotFound, msgInviteInvalid)
+		}
 		if err != nil {
 			return serr.Wrap(err)
 		}
-		if len(deleted) == 0 {
-			return httpErr(http.StatusNotFound, msgInviteInvalid)
-		}
-		used := deleted[0]
-		userID := used.UserID
-		if userID == nil {
-			user := &User{
+		var userID int64
+		if used.UserID != nil {
+			userID = *used.UserID
+		} else {
+			user, err := q.UserCreate(ctx, UserCreateParams{
 				Username:  used.Username,
 				Handle:    used.Handle,
 				PermAdmin: used.PermAdmin,
 				InvitedBy: used.CreatedBy,
-			}
-			if err := tx.Users.Insert(ctx, user); err != nil {
+				CreatedAt: ts(a.now()),
+			})
+			if err != nil {
 				return serr.Wrap(err)
 			}
-			userID = &user.ID
+			userID = user.ID
 		}
-		if row, err = a.newCredential(r, *userID, cred); err != nil {
+		c, err := a.newCredential(r, userID, cred)
+		if err != nil {
 			return err
 		}
-		err = tx.Credentials.Insert(ctx, row)
-		if ant.IsUniqueViolation(err) {
+		row, err = q.CredentialCreate(ctx, CredentialCreateParams{
+			UserID: c.UserID, CredentialID: c.CredentialID, Credential: c.Credential,
+			Label: c.Label, CreatedAt: c.CreatedAt, LastUsedAt: c.LastUsedAt,
+		})
+		if isUniqueErr(err) {
 			return httpErr(http.StatusBadRequest, "This passkey is already registered.")
 		}
 		return serr.Wrap(err)
@@ -591,33 +567,29 @@ func (a *app) invitePost(w http.ResponseWriter, r *http.Request) error {
 // users. Each start replaces the previous link.
 func (a *app) bootstrap(ctx context.Context) error {
 	var inv *Invite
-	err := a.db.Tx(ctx, func(tx *AppDB) error {
-		n, err := tx.Users.Count(ctx)
+	err := a.tx(ctx, func(q *Queries) error {
+		n, err := q.UserCount(ctx)
 		if err != nil {
 			return serr.Wrap(err)
 		}
 		if n > 0 {
 			return nil // already started; inv stays nil
 		}
-		_, err = tx.Invites.
-			Where(
-				ant.IsNull(&Invites.CreatedBy),
-				ant.IsNull(&Invites.UserID)).
-			Delete(ctx)
-		if err != nil {
+		if err := q.InviteDeleteBootstrap(ctx); err != nil {
 			return serr.Wrap(err)
 		}
-		inv, err = a.createInvite(ctx, tx, inviteParams{
+		r, err := a.createInvite(ctx, q, inviteParams{
 			Username: a.cfg.AdminUsername,
 			Admin:    true,
 			TTL:      bootstrapTTL,
 		})
+		inv = &r
 		return err
 	})
 	if err != nil || inv == nil {
 		return err
 	}
-	fmt.Println("Bootstrap admin:", a.inviteURL(inv))
+	fmt.Println("Bootstrap admin:", a.inviteURL(*inv))
 	return nil
 }
 
@@ -651,18 +623,18 @@ func permNames(u User) []string {
 }
 
 // dateCell renders a labelled timestamp, as in "Created 2 Jan 2026 03:04".
-func dateCell(label string, t ant.UnixTime) g.Node {
-	return h.Span(h.Class("muted"), g.Text(label+" "+fmtTime(t.Time, nil)))
+func dateCell(label string, t int64) g.Node {
+	return h.Span(h.Class("muted"), g.Text(label+" "+fmtTime(at(t), nil)))
 }
 
 // passkeyList renders passkey rows. current is the row id marked "this
 // device" (0 for none). A delete button posting to deleteAction is rendered
 // for each row when canDelete is true.
-func passkeyList(creds []*Credential, current int64, deleteAction string, canDelete bool) g.Node {
+func passkeyList(creds []Credential, current int64, deleteAction string, canDelete bool) g.Node {
 	if len(creds) == 0 {
 		return h.P(h.Class("muted"), g.Text("No passkeys."))
 	}
-	return h.Ul(h.Class("list"), g.Map(creds, func(c *Credential) g.Node {
+	return h.Ul(h.Class("list"), g.Map(creds, func(c Credential) g.Node {
 		return h.Li(h.ID(fmt.Sprintf("passkey-%d", c.ID)), h.Class("row"),
 			h.Div(h.Class("stack-tight"),
 				h.Span(h.Class("cluster"),
@@ -678,18 +650,18 @@ func passkeyList(creds []*Credential, current int64, deleteAction string, canDel
 
 // copyField is a read only field holding the full URL of an invite, selected
 // as a whole when focused.
-func (a *app) copyField(id string, inv *Invite) g.Node {
+func (a *app) copyField(id string, inv Invite) g.Node {
 	return h.Input(h.ID(id), h.Type("text"), h.ReadOnly(), h.Data("copy", ""),
 		h.Value(a.inviteURL(inv)), h.Aria("label", "Link"))
 }
 
 // linkList renders pending add passkey links, each with a copyable URL, its
 // expiry, and a revoke button posting to revokeAction.
-func (a *app) linkList(links []*Invite, revokeAction string) g.Node {
+func (a *app) linkList(links []Invite, revokeAction string) g.Node {
 	if len(links) == 0 {
 		return h.P(h.Class("muted"), g.Text("No pending links."))
 	}
-	return h.Ul(h.Class("list"), g.Map(links, func(inv *Invite) g.Node {
+	return h.Ul(h.Class("list"), g.Map(links, func(inv Invite) g.Node {
 		id := fmt.Sprintf("link-%d", inv.ID)
 		return h.Li(h.ID(id), h.Class("stack-tight"),
 			a.copyField(id+"-url", inv),
@@ -806,18 +778,11 @@ func (a *app) settingsAvatar(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return a.flash(w, r, pSettings, Flash{Kind: flashError, Content: msgBadPicture})
 	}
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		_, err := tx.Avatars.Upsert(
-			ctx,
-			&Avatar{UserID: user.ID, Image: img},
-			ant.OnConflict(&Avatars.UserID))
-		if err != nil {
+	err = a.tx(ctx, func(q *Queries) error {
+		if err := q.AvatarSet(ctx, AvatarSetParams{UserID: user.ID, Image: img}); err != nil {
 			return serr.Wrap(err)
 		}
-		_, err = tx.Users.
-			Where(ant.Eq(&Users.ID, user.ID)).
-			Update(ctx, ant.Set(&Users.Avatar, name))
-		return serr.Wrap(err)
+		return serr.Wrap(q.UserSetAvatar(ctx, UserSetAvatarParams{ID: user.ID, Avatar: name}))
 	})
 	if err != nil {
 		return err
@@ -828,17 +793,11 @@ func (a *app) settingsAvatar(w http.ResponseWriter, r *http.Request) error {
 func (a *app) settingsAvatarRemove(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	user := userFrom(ctx)
-	err := a.db.Tx(ctx, func(tx *AppDB) error {
-		_, err := tx.Avatars.
-			Where(ant.Eq(&Avatars.UserID, user.ID)).
-			Delete(ctx)
-		if err != nil {
+	err := a.tx(ctx, func(q *Queries) error {
+		if err := q.AvatarDelete(ctx, user.ID); err != nil {
 			return serr.Wrap(err)
 		}
-		_, err = tx.Users.
-			Where(ant.Eq(&Users.ID, user.ID)).
-			Update(ctx, ant.Set(&Users.Avatar, ""))
-		return serr.Wrap(err)
+		return serr.Wrap(q.UserSetAvatar(ctx, UserSetAvatarParams{ID: user.ID, Avatar: ""}))
 	})
 	if err != nil {
 		return err
@@ -854,21 +813,14 @@ func (a *app) avatarImage(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return errNotFound
 	}
-	img, err := a.db.Avatars.
-		Where(
-			ant.Eq(&Avatars.UserID, id),
-			ant.Exists(
-				a.db.Users.Where(
-					ant.Eq(&Users.ID, id),
-					ant.Eq(&Users.Avatar, r.PathValue("name"))))).
-		Single(r.Context())
-	if errors.Is(err, ant.ErrNotFound) {
+	img, err := a.q.AvatarGet(r.Context(), AvatarGetParams{UserID: id, Avatar: r.PathValue("name")})
+	if errors.Is(err, sql.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
 		return serr.Wrap(err)
 	}
-	servePicture(w, img.Image)
+	servePicture(w, img)
 	return nil
 }
 
@@ -893,7 +845,7 @@ func (a *app) settingsPasskeys(r *http.Request, u *User) (g.Node, error) {
 }
 
 func (a *app) settingsDevices(r *http.Request, u *User) (g.Node, error) {
-	links, err := a.pendingLinks(r.Context(), a.db, u.ID)
+	links, err := a.pendingLinks(r.Context(), a.q, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -971,7 +923,11 @@ func (a *app) passkeyCreate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.db.Credentials.Insert(ctx, row); ant.IsUniqueViolation(err) {
+	_, err = a.q.CredentialCreate(ctx, CredentialCreateParams{
+		UserID: row.UserID, CredentialID: row.CredentialID, Credential: row.Credential,
+		Label: row.Label, CreatedAt: row.CreatedAt, LastUsedAt: row.LastUsedAt,
+	})
+	if isUniqueErr(err) {
 		return fail("This passkey is already registered.")
 	} else if err != nil {
 		return serr.Wrap(err)
@@ -988,9 +944,8 @@ func (a *app) passkeyDelete(w http.ResponseWriter, r *http.Request) error {
 	}
 	var last bool
 	var deleted int64
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		own := tx.Credentials.Where(ant.Eq(&Credentials.UserID, user.ID))
-		n, err := own.Count(ctx)
+	err = a.tx(ctx, func(q *Queries) error {
+		n, err := q.CredentialCountByUser(ctx, user.ID)
 		if err != nil {
 			return serr.Wrap(err)
 		}
@@ -998,9 +953,7 @@ func (a *app) passkeyDelete(w http.ResponseWriter, r *http.Request) error {
 			last = true
 			return nil
 		}
-		deleted, err = own.
-			Where(ant.Eq(&Credentials.ID, id)).
-			Delete(ctx)
+		deleted, err = q.CredentialDelete(ctx, CredentialDeleteParams{ID: id, UserID: user.ID})
 		return serr.Wrap(err)
 	})
 	switch {
@@ -1029,8 +982,8 @@ func (a *app) settingsLink(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	user := userFrom(ctx)
 	var full bool
-	err := a.db.Tx(ctx, func(tx *AppDB) error {
-		links, err := a.pendingLinks(ctx, tx, user.ID)
+	err := a.tx(ctx, func(q *Queries) error {
+		links, err := a.pendingLinks(ctx, q, user.ID)
 		if err != nil {
 			return err
 		}
@@ -1038,7 +991,7 @@ func (a *app) settingsLink(w http.ResponseWriter, r *http.Request) error {
 			full = true
 			return nil
 		}
-		_, err = a.createInvite(ctx, tx, inviteParams{
+		_, err = a.createInvite(ctx, q, inviteParams{
 			User:      user,
 			CreatedBy: user.ID,
 			TTL:       addPasskeyTTL,
@@ -1080,8 +1033,8 @@ func (a *app) settingsLinkRevoke(w http.ResponseWriter, r *http.Request) error {
 const inviteTTL = 7 * 24 * time.Hour
 
 // expiresIn describes how long until unix, in whole days rounded up.
-func (a *app) expiresIn(t ant.UnixTime) string {
-	days := (t.Unix() - a.now().Unix() + 86399) / 86400
+func (a *app) expiresIn(t int64) string {
+	days := (t - a.now().Unix() + 86399) / 86400
 	if days <= 1 {
 		return "expires in 1 day"
 	}
@@ -1093,32 +1046,37 @@ func (a *app) invites(w http.ResponseWriter, r *http.Request) error {
 	user := userFrom(ctx)
 	w.Header().Set("Cache-Control", "no-store") // holds invite links
 	// Admins see every pending invite with its creator, others their own.
-	admin := allowed(user, accAdmin)
-	invs, err := a.db.Invites.
-		Where(
-			ant.IsNull(&Invites.UserID),
-			a.inviteLive()).
-		When(admin, func(q *ant.Query[Invite]) *ant.Query[Invite] {
-			return q.
-				Where(ant.IsNotNull(&Invites.CreatedBy)).
-				IncludeOne(&Invites.Creator)
-		}).
-		When(!admin, func(q *ant.Query[Invite]) *ant.Query[Invite] {
-			return q.Where(ant.Eq(&Invites.CreatedBy, new(user.ID)))
-		}).
-		OrderByDesc(&Invites.ID).
-		All(ctx)
-	if err != nil {
-		return serr.Wrap(err)
+	type inviteRow struct {
+		inv Invite
+		by  string
+	}
+	var rows []inviteRow
+	if allowed(user, accAdmin) {
+		adminRows, err := a.q.InvitesPendingAll(ctx, ts(a.now()))
+		if err != nil {
+			return serr.Wrap(err)
+		}
+		for _, r := range adminRows {
+			rows = append(rows, inviteRow{r.Invite, r.Creator})
+		}
+	} else {
+		own, err := a.q.InvitesPendingByCreator(ctx, InvitesPendingByCreatorParams{CreatedBy: new(user.ID), Now: ts(a.now())})
+		if err != nil {
+			return serr.Wrap(err)
+		}
+		for _, inv := range own {
+			rows = append(rows, inviteRow{inv, ""})
+		}
 	}
 
 	var list g.Node = h.P(h.Class("muted"), g.Text("No pending invites."))
-	if len(invs) > 0 {
-		list = h.Ul(h.Class("list"), g.Map(invs, func(inv *Invite) g.Node {
+	if len(rows) > 0 {
+		list = h.Ul(h.Class("list"), g.Map(rows, func(row inviteRow) g.Node {
+			inv := row.inv
 			id := fmt.Sprintf("invite-%d", inv.ID)
 			var by g.Node
-			if inv.Creator != nil {
-				by = h.Span(h.Class("muted"), g.Text("by "+inv.Creator.Username))
+			if row.by != "" {
+				by = h.Span(h.Class("muted"), g.Text("by "+row.by))
 			}
 			return h.Li(h.ID(id), h.Class("stack-tight"),
 				h.Span(h.Class("cluster"), h.Strong(g.Text(inv.Username)), by),
@@ -1165,45 +1123,36 @@ func (a *app) invitesPost(w http.ResponseWriter, r *http.Request) error {
 		return fail(err.Error())
 	}
 	var refused string
-	err = a.db.Tx(ctx, func(tx *AppDB) error {
-		forName := tx.Invites.Where(
-			ant.Eq(&Invites.Username, username),
-			ant.IsNull(&Invites.UserID))
-		_, err := forName.
-			Where(ant.Not(a.inviteLive())).
-			Delete(ctx)
-		if err != nil {
+	err = a.tx(ctx, func(q *Queries) error {
+		if err := q.InviteDeleteExpiredByUsername(ctx, InviteDeleteExpiredByUsernameParams{
+			Username: username, Now: ts(a.now()),
+		}); err != nil {
 			return serr.Wrap(err)
 		}
-		taken, err := tx.Users.
-			Where(ant.Eq(&Users.Username, username)).
-			Exists(ctx)
-		if err != nil {
-			return serr.Wrap(err)
-		}
-		if taken {
+		if _, err := q.UserByUsername(ctx, username); err == nil {
 			refused = msgTaken
 			return nil
-		}
-		pending, err := forName.Exists(ctx)
-		if err != nil {
+		} else if !errors.Is(err, sql.ErrNoRows) {
 			return serr.Wrap(err)
 		}
-		if pending {
+		if _, err := q.InvitePendingByUsername(ctx, InvitePendingByUsernameParams{
+			Username: username, Now: ts(a.now()),
+		}); err == nil {
 			refused = msgPending
 			return nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return serr.Wrap(err)
 		}
-		_, err = a.createInvite(ctx, tx, inviteParams{
+		if _, err := a.createInvite(ctx, q, inviteParams{
 			Username:  username,
 			CreatedBy: user.ID,
 			TTL:       inviteTTL,
-		})
-		if err != nil {
+		}); err != nil {
 			return err
 		}
-		return a.statUser(ctx, tx, UserStat{UserID: user.ID, InvitesSent: 1})
+		return a.statUser(ctx, q, UserStat{UserID: user.ID, InvitesSent: 1})
 	})
-	if ant.IsUniqueViolation(err) {
+	if isUniqueErr(err) {
 		// invites_new_username caught a racing invite for the same username.
 		return fail(msgPending)
 	}
@@ -1227,15 +1176,12 @@ func (a *app) invitesRevoke(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// Admins may revoke any user's invite, never the bootstrap one.
-	n, err := a.db.Invites.
-		Where(
-			ant.Eq(&Invites.ID, id),
-			ant.IsNull(&Invites.UserID),
-			ant.IsNotNull(&Invites.CreatedBy)).
-		When(!allowed(user, accAdmin), func(q *ant.Query[Invite]) *ant.Query[Invite] {
-			return q.Where(ant.Eq(&Invites.CreatedBy, new(user.ID)))
-		}).
-		Delete(ctx)
+	var n int64
+	if allowed(user, accAdmin) {
+		n, err = a.q.InviteRevokeAny(ctx, id)
+	} else {
+		n, err = a.q.InviteRevokeByCreator(ctx, InviteRevokeByCreatorParams{ID: id, CreatedBy: new(user.ID)})
+	}
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -1261,12 +1207,7 @@ func permBadges(u User) g.Node {
 }
 
 func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
-	users, err := a.db.Users.
-		IncludeOne(&Users.Inviter).
-		IncludeOne(&Users.Stats).
-		With(&Users.Passkeys, ant.CountRelated(&Users.Credentials)).
-		OrderBy(&Users.Username).
-		All(r.Context())
+	users, err := a.q.UsersAll(r.Context())
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -1283,21 +1224,20 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request) error {
 					h.Th(g.Text("Created")), h.Th(g.Text("Invited by")),
 					h.Th(g.Text("Passkeys")), h.Th(g.Text("Messages sent")),
 					h.Th(g.Text("Uploaded")), h.Th(g.Text("Downloaded")))),
-				h.TBody(g.Map(users, func(u *User) g.Node {
+				h.TBody(g.Map(users, func(u UsersAllRow) g.Node {
 					inviter := "-"
-					if u.Inviter != nil {
-						inviter = u.Inviter.Username
+					if u.Inviter != "" {
+						inviter = u.Inviter
 					}
-					st := cmp.Or(u.Stats, &UserStat{})
-					return h.Tr(h.ID(fmt.Sprintf("user-%d", u.ID)),
-						cell("Username", h.A(h.Href(adminUserPath(u.ID)), g.Text(u.Username))),
-						cell("Permissions", permBadges(*u)),
-						cell("Created", g.Text(fmtTime(u.CreatedAt.Time, nil))),
+					return h.Tr(h.ID(fmt.Sprintf("user-%d", u.User.ID)),
+						cell("Username", h.A(h.Href(adminUserPath(u.User.ID)), g.Text(u.User.Username))),
+						cell("Permissions", permBadges(u.User)),
+						cell("Created", g.Text(fmtTime(at(u.User.CreatedAt), nil))),
 						cell("Invited by", g.Text(inviter)),
 						cell("Passkeys", g.Text(strconv.FormatInt(u.Passkeys, 10))),
-						cell("Messages sent", g.Text(strconv.FormatInt(st.MessagesSent, 10))),
-						cell("Uploaded", g.Text(fmtBytes(st.BytesUploaded))),
-						cell("Downloaded", g.Text(fmtBytes(st.BytesDownloaded))))
+						cell("Messages sent", g.Text(strconv.FormatInt(u.MessagesSent, 10))),
+						cell("Uploaded", g.Text(fmtBytes(u.BytesUploaded))),
+						cell("Downloaded", g.Text(fmtBytes(u.BytesDownloaded))))
 				}))))).Render(w)
 }
 
@@ -1307,11 +1247,11 @@ func (a *app) adminTarget(r *http.Request) (*User, error) {
 	if err != nil {
 		return nil, httpErr(http.StatusNotFound, "Not found.")
 	}
-	u, err := a.db.Users.Find(r.Context(), id)
-	if errors.Is(err, ant.ErrNotFound) {
-		return u, httpErr(http.StatusNotFound, "Not found.")
+	u, err := a.q.UserByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, httpErr(http.StatusNotFound, "Not found.")
 	}
-	return u, serr.Wrap(err)
+	return &u, serr.Wrap(err)
 }
 
 func (a *app) adminUser(w http.ResponseWriter, r *http.Request) error {
@@ -1326,7 +1266,7 @@ func (a *app) adminUser(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	links, err := a.pendingLinks(ctx, a.db, target.ID)
+	links, err := a.pendingLinks(ctx, a.q, target.ID)
 	if err != nil {
 		return err
 	}
@@ -1395,13 +1335,10 @@ func (a *app) adminUserPerms(w http.ResponseWriter, r *http.Request) error {
 			Content: "You cannot remove your own admin permission.",
 		})
 	}
-	_, err = a.db.Users.
-		Where(ant.Eq(&Users.ID, target.ID)).
-		Update(
-			ctx,
-			ant.Set(&Users.PermAdmin, permAdmin),
-			ant.Set(&Users.PermInvite, r.FormValue("invite") != ""),
-			ant.Set(&Users.PermGroup, r.FormValue("group") != ""))
+	err = a.q.UserSetPerms(ctx, UserSetPermsParams{
+		ID: target.ID, PermAdmin: permAdmin,
+		PermInvite: r.FormValue("invite") != "", PermGroup: r.FormValue("group") != "",
+	})
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -1426,11 +1363,7 @@ func (a *app) adminUserPasskeyDelete(w http.ResponseWriter, r *http.Request) err
 			Content: "Manage your own passkeys in Settings.",
 		})
 	}
-	n, err := a.db.Credentials.
-		Where(
-			ant.Eq(&Credentials.ID, id),
-			ant.Eq(&Credentials.UserID, target.ID)).
-		Delete(ctx)
+	n, err := a.q.CredentialDelete(ctx, CredentialDeleteParams{ID: id, UserID: target.ID})
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -1446,7 +1379,7 @@ func (a *app) adminUserLink(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.createInvite(ctx, a.db, inviteParams{
+	_, err = a.createInvite(ctx, a.q, inviteParams{
 		User:      target,
 		CreatedBy: userFrom(ctx).ID,
 		TTL:       addPasskeyTTL,

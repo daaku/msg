@@ -1,0 +1,16 @@
+version: '2'
+sql:
+  - engine: sqlite
+    queries: db/query.sql
+    schema: db
+    gen:
+      go:
+        package: main
+        out: .
+        output_db_file_name: sqlc_db.go
+        output_models_file_name: sqlc_models.go
+        emit_pointers_for_null_types: true
+        rename:
+          is_dm: IsDM
+          dm_key: DMKey
+          url: URL

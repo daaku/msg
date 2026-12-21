@@ -1,75 +1,53 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 
+	"database/sql"
 	"github.com/daaku/serr"
-	"github.com/skudra-go/ant"
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
 )
 
-// statUser adds the counts in d to the stats of d.UserID. Pass the tx of a
-// db.Tx to count inside a transaction.
-func (a *app) statUser(ctx context.Context, db *AppDB, d UserStat) error {
-	_, err := db.UserStats.Upsert(
-		ctx,
-		&d,
-		ant.OnConflict(&UserStats.UserID).
-			Set(
-				ant.Inc(&UserStats.MessagesSent, d.MessagesSent),
-				ant.Inc(&UserStats.ImagesUploaded, d.ImagesUploaded),
-				ant.Inc(&UserStats.VideosUploaded, d.VideosUploaded),
-				ant.Inc(&UserStats.FilesUploaded, d.FilesUploaded),
-				ant.Inc(&UserStats.BytesUploaded, d.BytesUploaded),
-				ant.Inc(&UserStats.BytesDownloaded, d.BytesDownloaded),
-				ant.Inc(&UserStats.PushesSent, d.PushesSent),
-				ant.Inc(&UserStats.PushesOpened, d.PushesOpened),
-				ant.Inc(&UserStats.InvitesSent, d.InvitesSent)))
-	return serr.Wrap(err)
+// statUser adds the counts in d to the stats of d.UserID. Pass the
+// transactional *Queries to count inside a transaction.
+func (a *app) statUser(ctx context.Context, q *Queries, d UserStat) error {
+	return serr.Wrap(q.UserStatsAdd(ctx, UserStatsAddParams{
+		UserID: d.UserID, MessagesSent: d.MessagesSent, ImagesUploaded: d.ImagesUploaded,
+		VideosUploaded: d.VideosUploaded, FilesUploaded: d.FilesUploaded,
+		BytesUploaded: d.BytesUploaded, BytesDownloaded: d.BytesDownloaded,
+		PushesSent: d.PushesSent, PushesOpened: d.PushesOpened, InvitesSent: d.InvitesSent,
+	}))
 }
 
 // statChat adds the counts in d to the stats of d.ChatID.
-func (a *app) statChat(ctx context.Context, db *AppDB, d ChatStat) error {
-	_, err := db.ChatStats.Upsert(
-		ctx,
-		&d,
-		ant.OnConflict(&ChatStats.ChatID).
-			Set(
-				ant.Inc(&ChatStats.ImagesUploaded, d.ImagesUploaded),
-				ant.Inc(&ChatStats.VideosUploaded, d.VideosUploaded),
-				ant.Inc(&ChatStats.FilesUploaded, d.FilesUploaded),
-				ant.Inc(&ChatStats.BytesUploaded, d.BytesUploaded),
-				ant.Inc(&ChatStats.BytesDownloaded, d.BytesDownloaded)))
-	return serr.Wrap(err)
-}
-
-// orZero returns *p, or zero when err is ant.ErrNotFound.
-func orZero[T any](zero T, p *T, err error) (T, error) {
-	if errors.Is(err, ant.ErrNotFound) {
-		return zero, nil
-	}
-	if err != nil {
-		return zero, serr.Wrap(err)
-	}
-	return *p, nil
+func (a *app) statChat(ctx context.Context, q *Queries, d ChatStat) error {
+	return serr.Wrap(q.ChatStatsAdd(ctx, ChatStatsAddParams{
+		ChatID: d.ChatID, ImagesUploaded: d.ImagesUploaded, VideosUploaded: d.VideosUploaded,
+		FilesUploaded: d.FilesUploaded, BytesUploaded: d.BytesUploaded, BytesDownloaded: d.BytesDownloaded,
+	}))
 }
 
 // userStats returns the stats of userID, all zero when nothing was counted.
 func (a *app) userStats(ctx context.Context, userID int64) (UserStat, error) {
-	s, err := a.db.UserStats.Find(ctx, userID)
-	return orZero(UserStat{UserID: userID}, s, err)
+	s, err := a.q.UserStatsGet(ctx, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return UserStat{UserID: userID}, nil
+	}
+	return s, serr.Wrap(err)
 }
 
 // chatStats returns the stats of chatID, all zero when nothing was counted.
 func (a *app) chatStats(ctx context.Context, chatID int64) (ChatStat, error) {
-	s, err := a.db.ChatStats.Find(ctx, chatID)
-	return orZero(ChatStat{ChatID: chatID}, s, err)
+	s, err := a.q.ChatStatsGet(ctx, chatID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ChatStat{ChatID: chatID}, nil
+	}
+	return s, serr.Wrap(err)
 }
 
 // rendering
@@ -138,14 +116,7 @@ func (a *app) chatStatsSection(ctx context.Context, chatID int64) (g.Node, error
 
 // adminGroups lists every group, never direct messages, with its stats.
 func (a *app) adminGroups(w http.ResponseWriter, r *http.Request) error {
-	groups, err := a.db.Chats.
-		Where(ant.Eq(&Chats.IsDM, false)).
-		IncludeOne(&Chats.Creator).
-		IncludeOne(&Chats.Stats).
-		With(&Chats.MemberCount, ant.CountRelated(&Chats.Members)).
-		OrderBy(&Chats.Name).
-		ThenBy(&Chats.ID).
-		All(r.Context())
+	groups, err := a.q.GroupsAll(r.Context())
 	if err != nil {
 		return serr.Wrap(err)
 	}
@@ -160,18 +131,17 @@ func (a *app) adminGroups(w http.ResponseWriter, r *http.Request) error {
 				h.Th(g.Text("Name")), h.Th(g.Text("Members")), h.Th(g.Text("Created")),
 				h.Th(g.Text("Creator")), h.Th(g.Text("Images")), h.Th(g.Text("Videos")),
 				h.Th(g.Text("Other files")), h.Th(g.Text("Uploaded")), h.Th(g.Text("Downloaded")))),
-			h.TBody(g.Map(groups, func(c *Chat) g.Node {
-				st := cmp.Or(c.Stats, &ChatStat{})
-				return h.Tr(h.ID(fmt.Sprintf("group-%d", c.ID)),
-					cell("Name", h.A(h.Href(chatPath(c.ID)+"/info"), g.Text(c.Name))),
+			h.TBody(g.Map(groups, func(c GroupsAllRow) g.Node {
+				return h.Tr(h.ID(fmt.Sprintf("group-%d", c.Chat.ID)),
+					cell("Name", h.A(h.Href(chatPath(c.Chat.ID)+"/info"), g.Text(c.Chat.Name))),
 					cell("Members", num(c.MemberCount)),
-					cell("Created", g.Text(fmtTime(c.CreatedAt.Time, nil))),
-					cell("Creator", g.Text(c.Creator.Username)),
-					cell("Images", num(st.ImagesUploaded)),
-					cell("Videos", num(st.VideosUploaded)),
-					cell("Other files", num(st.FilesUploaded)),
-					cell("Uploaded", g.Text(fmtBytes(st.BytesUploaded))),
-					cell("Downloaded", g.Text(fmtBytes(st.BytesDownloaded))))
+					cell("Created", g.Text(fmtTime(at(c.Chat.CreatedAt), nil))),
+					cell("Creator", g.Text(c.Creator)),
+					cell("Images", num(c.ImagesUploaded)),
+					cell("Videos", num(c.VideosUploaded)),
+					cell("Other files", num(c.FilesUploaded)),
+					cell("Uploaded", g.Text(fmtBytes(c.BytesUploaded))),
+					cell("Downloaded", g.Text(fmtBytes(c.BytesDownloaded))))
 			})))
 	}
 	return a.page(w, r, "Groups",
