@@ -223,6 +223,8 @@ func TestSecurityHeaders(t *testing.T) {
 	ensure.DeepEqual(t, w.Header().Get("X-Content-Type-Options"), "nosniff")
 	ensure.DeepEqual(t, w.Header().Get("X-Frame-Options"), "deny")
 	ensure.DeepEqual(t, w.Header().Get("Referrer-Policy"), "same-origin")
+	ensure.True(t, regexp.MustCompile(`^app;dur=\d+\.\d$`).MatchString(w.Header().Get("Server-Timing")),
+		w.Header().Get("Server-Timing"))
 	ensure.DeepEqual(t, w.Header().Get("Cross-Origin-Opener-Policy"), "same-origin")
 	ensure.DeepEqual(t, w.Header().Get("Cross-Origin-Embedder-Policy"), "")
 }

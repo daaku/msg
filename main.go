@@ -669,6 +669,41 @@ func secureHandler(csp string, next http.Handler) http.HandlerFunc {
 	}
 }
 
+// serverTiming adds a Server-Timing header with the time from the request
+// arriving to its response's headers, so that a browser's time to first
+// byte splits into the server's part and the network's. Handlers write
+// pages as they render them, so this is when rendering starts.
+func serverTiming(next http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(&timedWriter{ResponseWriter: w, start: time.Now()}, r)
+	}
+}
+
+type timedWriter struct {
+	http.ResponseWriter
+	start time.Time
+	sent  bool
+}
+
+func (w *timedWriter) WriteHeader(code int) {
+	if !w.sent {
+		w.sent = true
+		w.Header().Set("Server-Timing",
+			fmt.Sprintf("app;dur=%.1f", float64(time.Since(w.start).Microseconds())/1000))
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *timedWriter) Write(b []byte) (int, error) {
+	if !w.sent {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach Flush and the deadlines.
+func (w *timedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 // handlers
 
 func (a *app) static(filename string) handler {
@@ -782,7 +817,7 @@ func (a *app) handler() http.Handler {
 		handle("GET "+pLivereload, http.HandlerFunc(livereload.Handler))
 		handle("GET "+pLivereloadJS, a.wrap(accPublic, a.livereloadJS))
 	}
-	return secureHandler(a.cfg.csp(), http.NewCrossOriginProtection().Handler(mux))
+	return serverTiming(secureHandler(a.cfg.csp(), http.NewCrossOriginProtection().Handler(mux)))
 }
 
 func run(ctx context.Context) error {
