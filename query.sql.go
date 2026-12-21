@@ -11,7 +11,13 @@ import (
 )
 
 const archivedCount = `-- name: ArchivedCount :one
-SELECT count(*) FROM members WHERE user_id = ? AND archived
+SELECT
+  count(*)
+FROM
+  members
+WHERE
+  user_id = ?
+  AND archived
 `
 
 func (q *Queries) ArchivedCount(ctx context.Context, userID int64) (int64, error) {
@@ -22,7 +28,10 @@ func (q *Queries) ArchivedCount(ctx context.Context, userID int64) (int64, error
 }
 
 const avatarDelete = `-- name: AvatarDelete :exec
-DELETE FROM avatars WHERE user_id = ?
+DELETE FROM
+  avatars
+WHERE
+  user_id = ?
 `
 
 func (q *Queries) AvatarDelete(ctx context.Context, userID int64) error {
@@ -31,9 +40,14 @@ func (q *Queries) AvatarDelete(ctx context.Context, userID int64) error {
 }
 
 const avatarGet = `-- name: AvatarGet :one
-SELECT avatars.image FROM avatars
-JOIN users ON users.id = avatars.user_id
-WHERE users.id = ?1 AND users.avatar = ?2
+SELECT
+  avatars.image
+FROM
+  avatars
+  JOIN users ON users.id = avatars.user_id
+WHERE
+  users.id = ?1
+  AND users.avatar = ?2
 `
 
 type AvatarGetParams struct {
@@ -49,8 +63,14 @@ func (q *Queries) AvatarGet(ctx context.Context, arg AvatarGetParams) ([]byte, e
 }
 
 const avatarSet = `-- name: AvatarSet :exec
-INSERT INTO avatars (user_id, image) VALUES (?1, ?2)
-ON CONFLICT (user_id) DO UPDATE SET image = excluded.image
+INSERT INTO
+  avatars (user_id, image)
+VALUES
+  (?1, ?2)
+ON CONFLICT
+  (user_id)
+DO UPDATE SET
+  image = excluded.image
 `
 
 type AvatarSetParams struct {
@@ -64,7 +84,12 @@ func (q *Queries) AvatarSet(ctx context.Context, arg AvatarSetParams) error {
 }
 
 const chatByDMKey = `-- name: ChatByDMKey :one
-SELECT id, name, is_dm, dm_key, created_by, created_at, last_message_at, icon FROM chats WHERE dm_key = ?
+SELECT
+  id, name, is_dm, dm_key, created_by, created_at, last_message_at, icon
+FROM
+  chats
+WHERE
+  dm_key = ?
 `
 
 func (q *Queries) ChatByDMKey(ctx context.Context, dmKey *string) (Chat, error) {
@@ -84,7 +109,12 @@ func (q *Queries) ChatByDMKey(ctx context.Context, dmKey *string) (Chat, error) 
 }
 
 const chatByID = `-- name: ChatByID :one
-SELECT id, name, is_dm, dm_key, created_by, created_at, last_message_at, icon FROM chats WHERE id = ?
+SELECT
+  id, name, is_dm, dm_key, created_by, created_at, last_message_at, icon
+FROM
+  chats
+WHERE
+  id = ?
 `
 
 func (q *Queries) ChatByID(ctx context.Context, id int64) (Chat, error) {
@@ -104,9 +134,17 @@ func (q *Queries) ChatByID(ctx context.Context, id int64) (Chat, error) {
 }
 
 const chatCreate = `-- name: ChatCreate :one
-INSERT INTO chats (name, created_by, created_at, last_message_at)
-VALUES (?1, ?2, ?3, ?4)
-RETURNING id, name, is_dm, dm_key, created_by, created_at, last_message_at, icon
+INSERT INTO
+  chats (name, created_by, created_at, last_message_at)
+VALUES
+  (
+    ?1,
+    ?2,
+    ?3,
+    ?4
+  )
+RETURNING
+  id, name, is_dm, dm_key, created_by, created_at, last_message_at, icon
 `
 
 type ChatCreateParams struct {
@@ -138,9 +176,26 @@ func (q *Queries) ChatCreate(ctx context.Context, arg ChatCreateParams) (Chat, e
 }
 
 const chatCreateDM = `-- name: ChatCreateDM :one
-INSERT INTO chats (name, is_dm, dm_key, created_by, created_at, last_message_at)
-VALUES ('', TRUE, ?1, ?2, ?3, ?4)
-RETURNING id, name, is_dm, dm_key, created_by, created_at, last_message_at, icon
+INSERT INTO
+  chats (
+    name,
+    is_dm,
+    dm_key,
+    created_by,
+    created_at,
+    last_message_at
+  )
+VALUES
+  (
+    '',
+    TRUE,
+    ?1,
+    ?2,
+    ?3,
+    ?4
+  )
+RETURNING
+  id, name, is_dm, dm_key, created_by, created_at, last_message_at, icon
 `
 
 type ChatCreateDMParams struct {
@@ -172,7 +227,10 @@ func (q *Queries) ChatCreateDM(ctx context.Context, arg ChatCreateDMParams) (Cha
 }
 
 const chatIconDelete = `-- name: ChatIconDelete :exec
-DELETE FROM chat_icons WHERE chat_id = ?
+DELETE FROM
+  chat_icons
+WHERE
+  chat_id = ?
 `
 
 func (q *Queries) ChatIconDelete(ctx context.Context, chatID int64) error {
@@ -181,9 +239,14 @@ func (q *Queries) ChatIconDelete(ctx context.Context, chatID int64) error {
 }
 
 const chatIconGet = `-- name: ChatIconGet :one
-SELECT chat_icons.image FROM chat_icons
-JOIN chats ON chats.id = chat_icons.chat_id
-WHERE chats.id = ?1 AND chats.icon = ?2
+SELECT
+  chat_icons.image
+FROM
+  chat_icons
+  JOIN chats ON chats.id = chat_icons.chat_id
+WHERE
+  chats.id = ?1
+  AND chats.icon = ?2
 `
 
 type ChatIconGetParams struct {
@@ -199,8 +262,14 @@ func (q *Queries) ChatIconGet(ctx context.Context, arg ChatIconGetParams) ([]byt
 }
 
 const chatIconSet = `-- name: ChatIconSet :exec
-INSERT INTO chat_icons (chat_id, image) VALUES (?1, ?2)
-ON CONFLICT (chat_id) DO UPDATE SET image = excluded.image
+INSERT INTO
+  chat_icons (chat_id, image)
+VALUES
+  (?1, ?2)
+ON CONFLICT
+  (chat_id)
+DO UPDATE SET
+  image = excluded.image
 `
 
 type ChatIconSetParams struct {
@@ -214,7 +283,12 @@ func (q *Queries) ChatIconSet(ctx context.Context, arg ChatIconSetParams) error 
 }
 
 const chatRename = `-- name: ChatRename :exec
-UPDATE chats SET name = ?1 WHERE id = ?2
+UPDATE
+  chats
+SET
+  name = ?1
+WHERE
+  id = ?2
 `
 
 type ChatRenameParams struct {
@@ -228,7 +302,12 @@ func (q *Queries) ChatRename(ctx context.Context, arg ChatRenameParams) error {
 }
 
 const chatSetIcon = `-- name: ChatSetIcon :exec
-UPDATE chats SET icon = ?1 WHERE id = ?2
+UPDATE
+  chats
+SET
+  icon = ?1
+WHERE
+  id = ?2
 `
 
 type ChatSetIconParams struct {
@@ -242,13 +321,27 @@ func (q *Queries) ChatSetIcon(ctx context.Context, arg ChatSetIconParams) error 
 }
 
 const chatStatsAdd = `-- name: ChatStatsAdd :exec
-INSERT INTO chat_stats (
-  chat_id, images_uploaded, videos_uploaded, files_uploaded,
-  bytes_uploaded, bytes_downloaded
-) VALUES (
-  ?1, ?2, ?3, ?4,
-  ?5, ?6
-) ON CONFLICT (chat_id) DO UPDATE SET
+INSERT INTO
+  chat_stats (
+    chat_id,
+    images_uploaded,
+    videos_uploaded,
+    files_uploaded,
+    bytes_uploaded,
+    bytes_downloaded
+  )
+VALUES
+  (
+    ?1,
+    ?2,
+    ?3,
+    ?4,
+    ?5,
+    ?6
+  )
+ON CONFLICT
+  (chat_id)
+DO UPDATE SET
   images_uploaded = images_uploaded + excluded.images_uploaded,
   videos_uploaded = videos_uploaded + excluded.videos_uploaded,
   files_uploaded = files_uploaded + excluded.files_uploaded,
@@ -278,7 +371,12 @@ func (q *Queries) ChatStatsAdd(ctx context.Context, arg ChatStatsAddParams) erro
 }
 
 const chatStatsGet = `-- name: ChatStatsGet :one
-SELECT chat_id, images_uploaded, videos_uploaded, files_uploaded, bytes_uploaded, bytes_downloaded FROM chat_stats WHERE chat_id = ?
+SELECT
+  chat_id, images_uploaded, videos_uploaded, files_uploaded, bytes_uploaded, bytes_downloaded
+FROM
+  chat_stats
+WHERE
+  chat_id = ?
 `
 
 func (q *Queries) ChatStatsGet(ctx context.Context, chatID int64) (ChatStat, error) {
@@ -296,7 +394,12 @@ func (q *Queries) ChatStatsGet(ctx context.Context, chatID int64) (ChatStat, err
 }
 
 const chatTouch = `-- name: ChatTouch :exec
-UPDATE chats SET last_message_at = ?1 WHERE id = ?2
+UPDATE
+  chats
+SET
+  last_message_at = ?1
+WHERE
+  id = ?2
 `
 
 type ChatTouchParams struct {
@@ -310,7 +413,8 @@ func (q *Queries) ChatTouch(ctx context.Context, arg ChatTouchParams) error {
 }
 
 const chatsForUser = `-- name: ChatsForUser :many
-SELECT chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon,
+SELECT
+  chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon,
   CAST(coalesce(other_user.id, 0) AS INTEGER) AS other_id,
   CAST(coalesce(other_user.username, '') AS TEXT) AS other,
   CAST(coalesce(other_user.avatar, '') AS TEXT) AS other_avatar,
@@ -319,17 +423,28 @@ SELECT chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.
   CAST(coalesce(last.created_at, 0) AS INTEGER) AS last_created_at,
   CAST(coalesce(last_file.kind, '') AS TEXT) AS last_file_kind,
   CAST(coalesce(last_file.name, '') AS TEXT) AS last_file_name
-FROM chats
-JOIN members ON members.chat_id = chats.id AND members.user_id = ?1
+FROM
+  chats
+  JOIN members ON members.chat_id = chats.id
+  AND members.user_id = ?1
   AND members.archived = ?2
-LEFT JOIN members other ON chats.is_dm
-  AND other.chat_id = chats.id AND other.user_id != ?1
-LEFT JOIN users other_user ON other_user.id = other.user_id
-LEFT JOIN messages last ON last.id = (
-  SELECT max(m.id) FROM messages m WHERE m.chat_id = chats.id)
-LEFT JOIN users last_user ON last_user.id = last.user_id
-LEFT JOIN files last_file ON last_file.id = last.file_id
-ORDER BY chats.last_message_at DESC, chats.id DESC
+  LEFT JOIN members other ON chats.is_dm
+  AND other.chat_id = chats.id
+  AND other.user_id != ?1
+  LEFT JOIN users other_user ON other_user.id = other.user_id
+  LEFT JOIN messages last ON last.id = (
+    SELECT
+      max(m.id)
+    FROM
+      messages m
+    WHERE
+      m.chat_id = chats.id
+  )
+  LEFT JOIN users last_user ON last_user.id = last.user_id
+  LEFT JOIN files last_file ON last_file.id = last.file_id
+ORDER BY
+  chats.last_message_at DESC,
+  chats.id DESC
 `
 
 type ChatsForUserParams struct {
@@ -390,7 +505,12 @@ func (q *Queries) ChatsForUser(ctx context.Context, arg ChatsForUserParams) ([]C
 }
 
 const configGet = `-- name: ConfigGet :one
-SELECT value FROM config WHERE key = ?
+SELECT
+  value
+FROM
+  config
+WHERE
+  key = ?
 `
 
 func (q *Queries) ConfigGet(ctx context.Context, key string) ([]byte, error) {
@@ -401,8 +521,13 @@ func (q *Queries) ConfigGet(ctx context.Context, key string) ([]byte, error) {
 }
 
 const configSetDefault = `-- name: ConfigSetDefault :exec
-INSERT INTO config (key, value) VALUES (?, ?)
-ON CONFLICT (key) DO NOTHING
+INSERT INTO
+  config (key, value)
+VALUES
+  (?, ?)
+ON CONFLICT
+  (key)
+DO NOTHING
 `
 
 type ConfigSetDefaultParams struct {
@@ -416,7 +541,12 @@ func (q *Queries) ConfigSetDefault(ctx context.Context, arg ConfigSetDefaultPara
 }
 
 const credentialByCredentialID = `-- name: CredentialByCredentialID :one
-SELECT id, user_id, credential_id, credential, label, created_at, last_used_at FROM credentials WHERE credential_id = ?
+SELECT
+  id, user_id, credential_id, credential, label, created_at, last_used_at
+FROM
+  credentials
+WHERE
+  credential_id = ?
 `
 
 func (q *Queries) CredentialByCredentialID(ctx context.Context, credentialID []byte) (Credential, error) {
@@ -435,7 +565,12 @@ func (q *Queries) CredentialByCredentialID(ctx context.Context, credentialID []b
 }
 
 const credentialCountByUser = `-- name: CredentialCountByUser :one
-SELECT count(*) FROM credentials WHERE user_id = ?
+SELECT
+  count(*)
+FROM
+  credentials
+WHERE
+  user_id = ?
 `
 
 func (q *Queries) CredentialCountByUser(ctx context.Context, userID int64) (int64, error) {
@@ -446,9 +581,26 @@ func (q *Queries) CredentialCountByUser(ctx context.Context, userID int64) (int6
 }
 
 const credentialCreate = `-- name: CredentialCreate :one
-INSERT INTO credentials (user_id, credential_id, credential, label, created_at, last_used_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-RETURNING id, user_id, credential_id, credential, label, created_at, last_used_at
+INSERT INTO
+  credentials (
+    user_id,
+    credential_id,
+    credential,
+    label,
+    created_at,
+    last_used_at
+  )
+VALUES
+  (
+    ?1,
+    ?2,
+    ?3,
+    ?4,
+    ?5,
+    ?6
+  )
+RETURNING
+  id, user_id, credential_id, credential, label, created_at, last_used_at
 `
 
 type CredentialCreateParams struct {
@@ -483,7 +635,11 @@ func (q *Queries) CredentialCreate(ctx context.Context, arg CredentialCreatePara
 }
 
 const credentialDelete = `-- name: CredentialDelete :execrows
-DELETE FROM credentials WHERE id = ?1 AND user_id = ?2
+DELETE FROM
+  credentials
+WHERE
+  id = ?1
+  AND user_id = ?2
 `
 
 type CredentialDeleteParams struct {
@@ -500,8 +656,13 @@ func (q *Queries) CredentialDelete(ctx context.Context, arg CredentialDeletePara
 }
 
 const credentialUpdate = `-- name: CredentialUpdate :exec
-UPDATE credentials SET credential = ?1, last_used_at = ?2
-WHERE id = ?3
+UPDATE
+  credentials
+SET
+  credential = ?1,
+  last_used_at = ?2
+WHERE
+  id = ?3
 `
 
 type CredentialUpdateParams struct {
@@ -516,7 +677,14 @@ func (q *Queries) CredentialUpdate(ctx context.Context, arg CredentialUpdatePara
 }
 
 const credentialsByUser = `-- name: CredentialsByUser :many
-SELECT id, user_id, credential_id, credential, label, created_at, last_used_at FROM credentials WHERE user_id = ? ORDER BY id
+SELECT
+  id, user_id, credential_id, credential, label, created_at, last_used_at
+FROM
+  credentials
+WHERE
+  user_id = ?
+ORDER BY
+  id
 `
 
 func (q *Queries) CredentialsByUser(ctx context.Context, userID int64) ([]Credential, error) {
@@ -551,7 +719,12 @@ func (q *Queries) CredentialsByUser(ctx context.Context, userID int64) ([]Creden
 }
 
 const fileByID = `-- name: FileByID :one
-SELECT id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at FROM files WHERE id = ?
+SELECT
+  id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at
+FROM
+  files
+WHERE
+  id = ?
 `
 
 func (q *Queries) FileByID(ctx context.Context, id int64) (File, error) {
@@ -581,13 +754,27 @@ func (q *Queries) FileByID(ctx context.Context, id int64) (File, error) {
 }
 
 const fileClaim = `-- name: FileClaim :one
-UPDATE files SET status = 'processing', attempts = attempts + 1
-WHERE id = (
-  SELECT f.id FROM files f
-  WHERE f.status = 'pending' AND f.kind IN ('image', 'video', 'audio')
-  ORDER BY f.id LIMIT 1
-)
-RETURNING id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at
+UPDATE
+  files
+SET
+  status = 'processing',
+  attempts = attempts + 1
+WHERE
+  id = (
+    SELECT
+      f.id
+    FROM
+      files f
+    WHERE
+      f.status = 'pending'
+      AND f.kind IN ('image', 'video', 'audio')
+    ORDER BY
+      f.id
+    LIMIT
+      1
+  )
+RETURNING
+  id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at
 `
 
 func (q *Queries) FileClaim(ctx context.Context) (File, error) {
@@ -617,8 +804,15 @@ func (q *Queries) FileClaim(ctx context.Context) (File, error) {
 }
 
 const fileCompleteUpload = `-- name: FileCompleteUpload :execrows
-UPDATE files SET kind = ?1, status = ?2, upload_id = ''
-WHERE id = ?3 AND status = 'uploading'
+UPDATE
+  files
+SET
+  kind = ?1,
+  status = ?2,
+  upload_id = ''
+WHERE
+  id = ?3
+  AND status = 'uploading'
 `
 
 type FileCompleteUploadParams struct {
@@ -636,9 +830,32 @@ func (q *Queries) FileCompleteUpload(ctx context.Context, arg FileCompleteUpload
 }
 
 const fileCreate = `-- name: FileCreate :one
-INSERT INTO files (chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-RETURNING id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at
+INSERT INTO
+  files (
+    chat_id,
+    user_id,
+    kind,
+    status,
+    name,
+    s3_prefix,
+    upload_id,
+    size,
+    created_at
+  )
+VALUES
+  (
+    ?1,
+    ?2,
+    ?3,
+    ?4,
+    ?5,
+    ?6,
+    ?7,
+    ?8,
+    ?9
+  )
+RETURNING
+  id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at
 `
 
 type FileCreateParams struct {
@@ -690,11 +907,38 @@ func (q *Queries) FileCreate(ctx context.Context, arg FileCreateParams) (File, e
 }
 
 const fileCreatePreview = `-- name: FileCreatePreview :one
-INSERT INTO files (chat_id, user_id, kind, status, name, s3_prefix, size,
-  conv_type, conv_size, width, height, created_at)
-VALUES (?1, ?2, 'preview', 'ready', 'preview', ?3, 0,
-  ?4, ?5, ?6, ?7, ?8)
-RETURNING id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at
+INSERT INTO
+  files (
+    chat_id,
+    user_id,
+    kind,
+    status,
+    name,
+    s3_prefix,
+    size,
+    conv_type,
+    conv_size,
+    width,
+    height,
+    created_at
+  )
+VALUES
+  (
+    ?1,
+    ?2,
+    'preview',
+    'ready',
+    'preview',
+    ?3,
+    0,
+    ?4,
+    ?5,
+    ?6,
+    ?7,
+    ?8
+  )
+RETURNING
+  id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at
 `
 
 type FileCreatePreviewParams struct {
@@ -744,7 +988,10 @@ func (q *Queries) FileCreatePreview(ctx context.Context, arg FileCreatePreviewPa
 }
 
 const fileDelete = `-- name: FileDelete :exec
-DELETE FROM files WHERE id = ?
+DELETE FROM
+  files
+WHERE
+  id = ?
 `
 
 func (q *Queries) FileDelete(ctx context.Context, id int64) error {
@@ -753,7 +1000,11 @@ func (q *Queries) FileDelete(ctx context.Context, id int64) error {
 }
 
 const fileDeleteUploading = `-- name: FileDeleteUploading :execrows
-DELETE FROM files WHERE id = ? AND status = 'uploading'
+DELETE FROM
+  files
+WHERE
+  id = ?
+  AND status = 'uploading'
 `
 
 func (q *Queries) FileDeleteUploading(ctx context.Context, id int64) (int64, error) {
@@ -765,10 +1016,20 @@ func (q *Queries) FileDeleteUploading(ctx context.Context, id int64) (int64, err
 }
 
 const fileSetReady = `-- name: FileSetReady :execrows
-UPDATE files SET status = 'ready', conv_type = ?1, conv_size = ?2,
-  poster_type = ?3, poster_size = ?4,
-  width = ?5, height = ?6, duration = ?7
-WHERE id = ?8 AND status = 'processing'
+UPDATE
+  files
+SET
+  status = 'ready',
+  conv_type = ?1,
+  conv_size = ?2,
+  poster_type = ?3,
+  poster_size = ?4,
+  width = ?5,
+  height = ?6,
+  duration = ?7
+WHERE
+  id = ?8
+  AND status = 'processing'
 `
 
 type FileSetReadyParams struct {
@@ -800,7 +1061,13 @@ func (q *Queries) FileSetReady(ctx context.Context, arg FileSetReadyParams) (int
 }
 
 const fileSetStatus = `-- name: FileSetStatus :execrows
-UPDATE files SET status = ?1 WHERE id = ?2 AND status = 'processing'
+UPDATE
+  files
+SET
+  status = ?1
+WHERE
+  id = ?2
+  AND status = 'processing'
 `
 
 type FileSetStatusParams struct {
@@ -817,7 +1084,12 @@ func (q *Queries) FileSetStatus(ctx context.Context, arg FileSetStatusParams) (i
 }
 
 const filesByIDs = `-- name: FilesByIDs :many
-SELECT id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at FROM files WHERE id IN (/*SLICE:ids*/?)
+SELECT
+  id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at
+FROM
+  files
+WHERE
+  id IN (/*SLICE:ids*/?)
 `
 
 func (q *Queries) FilesByIDs(ctx context.Context, ids []int64) ([]File, error) {
@@ -873,7 +1145,12 @@ func (q *Queries) FilesByIDs(ctx context.Context, ids []int64) ([]File, error) {
 }
 
 const filesResetProcessing = `-- name: FilesResetProcessing :exec
-UPDATE files SET status = 'pending' WHERE status = 'processing'
+UPDATE
+  files
+SET
+  status = 'pending'
+WHERE
+  status = 'processing'
 `
 
 func (q *Queries) FilesResetProcessing(ctx context.Context) error {
@@ -882,7 +1159,15 @@ func (q *Queries) FilesResetProcessing(ctx context.Context) error {
 }
 
 const filesStaleUploads = `-- name: FilesStaleUploads :many
-SELECT id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at FROM files WHERE status = 'uploading' AND created_at < ?1 ORDER BY id
+SELECT
+  id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at
+FROM
+  files
+WHERE
+  status = 'uploading'
+  AND created_at < ?1
+ORDER BY
+  id
 `
 
 func (q *Queries) FilesStaleUploads(ctx context.Context, before int64) ([]File, error) {
@@ -928,9 +1213,16 @@ func (q *Queries) FilesStaleUploads(ctx context.Context, before int64) ([]File, 
 }
 
 const filesUploadingByUser = `-- name: FilesUploadingByUser :many
-SELECT id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at FROM files
-WHERE chat_id = ?1 AND user_id = ?2 AND status = 'uploading'
-ORDER BY id
+SELECT
+  id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, conv_type, conv_size, poster_type, poster_size, width, height, duration, attempts, created_at
+FROM
+  files
+WHERE
+  chat_id = ?1
+  AND user_id = ?2
+  AND status = 'uploading'
+ORDER BY
+  id
 `
 
 type FilesUploadingByUserParams struct {
@@ -981,18 +1273,41 @@ func (q *Queries) FilesUploadingByUser(ctx context.Context, arg FilesUploadingBy
 }
 
 const groupsAll = `-- name: GroupsAll :many
-SELECT chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon, users.username AS creator,
-  (SELECT count(*) FROM members WHERE members.chat_id = chats.id) AS member_count,
-  CAST(coalesce(chat_stats.images_uploaded, 0) AS INTEGER) AS images_uploaded,
-  CAST(coalesce(chat_stats.videos_uploaded, 0) AS INTEGER) AS videos_uploaded,
-  CAST(coalesce(chat_stats.files_uploaded, 0) AS INTEGER) AS files_uploaded,
-  CAST(coalesce(chat_stats.bytes_uploaded, 0) AS INTEGER) AS bytes_uploaded,
-  CAST(coalesce(chat_stats.bytes_downloaded, 0) AS INTEGER) AS bytes_downloaded
-FROM chats
-JOIN users ON users.id = chats.created_by
-LEFT JOIN chat_stats ON chat_stats.chat_id = chats.id
-WHERE NOT chats.is_dm
-ORDER BY chats.name, chats.id
+SELECT
+  chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon,
+  users.username AS creator,
+  (
+    SELECT
+      count(*)
+    FROM
+      members
+    WHERE
+      members.chat_id = chats.id
+  ) AS member_count,
+  CAST(
+    coalesce(chat_stats.images_uploaded, 0) AS INTEGER
+  ) AS images_uploaded,
+  CAST(
+    coalesce(chat_stats.videos_uploaded, 0) AS INTEGER
+  ) AS videos_uploaded,
+  CAST(
+    coalesce(chat_stats.files_uploaded, 0) AS INTEGER
+  ) AS files_uploaded,
+  CAST(
+    coalesce(chat_stats.bytes_uploaded, 0) AS INTEGER
+  ) AS bytes_uploaded,
+  CAST(
+    coalesce(chat_stats.bytes_downloaded, 0) AS INTEGER
+  ) AS bytes_downloaded
+FROM
+  chats
+  JOIN users ON users.id = chats.created_by
+  LEFT JOIN chat_stats ON chat_stats.chat_id = chats.id
+WHERE
+  NOT chats.is_dm
+ORDER BY
+  chats.name,
+  chats.id
 `
 
 type GroupsAllRow struct {
@@ -1046,7 +1361,13 @@ func (q *Queries) GroupsAll(ctx context.Context) ([]GroupsAllRow, error) {
 }
 
 const inviteByToken = `-- name: InviteByToken :one
-SELECT id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at FROM invites WHERE token = ?1 AND expires_at > ?2
+SELECT
+  id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at
+FROM
+  invites
+WHERE
+  token = ?1
+  AND expires_at > ?2
 `
 
 type InviteByTokenParams struct {
@@ -1072,9 +1393,30 @@ func (q *Queries) InviteByToken(ctx context.Context, arg InviteByTokenParams) (I
 }
 
 const inviteCreate = `-- name: InviteCreate :one
-INSERT INTO invites (token, username, handle, user_id, perm_admin, created_by, created_at, expires_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-RETURNING id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at
+INSERT INTO
+  invites (
+    token,
+    username,
+    handle,
+    user_id,
+    perm_admin,
+    created_by,
+    created_at,
+    expires_at
+  )
+VALUES
+  (
+    ?1,
+    ?2,
+    ?3,
+    ?4,
+    ?5,
+    ?6,
+    ?7,
+    ?8
+  )
+RETURNING
+  id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at
 `
 
 type InviteCreateParams struct {
@@ -1115,7 +1457,11 @@ func (q *Queries) InviteCreate(ctx context.Context, arg InviteCreateParams) (Inv
 }
 
 const inviteDeleteBootstrap = `-- name: InviteDeleteBootstrap :exec
-DELETE FROM invites WHERE created_by IS NULL AND user_id IS NULL
+DELETE FROM
+  invites
+WHERE
+  created_by IS NULL
+  AND user_id IS NULL
 `
 
 func (q *Queries) InviteDeleteBootstrap(ctx context.Context) error {
@@ -1124,8 +1470,12 @@ func (q *Queries) InviteDeleteBootstrap(ctx context.Context) error {
 }
 
 const inviteDeleteExpiredByUsername = `-- name: InviteDeleteExpiredByUsername :exec
-DELETE FROM invites
-WHERE username = ?1 AND user_id IS NULL AND expires_at <= ?2
+DELETE FROM
+  invites
+WHERE
+  username = ?1
+  AND user_id IS NULL
+  AND expires_at <= ?2
 `
 
 type InviteDeleteExpiredByUsernameParams struct {
@@ -1139,8 +1489,14 @@ func (q *Queries) InviteDeleteExpiredByUsername(ctx context.Context, arg InviteD
 }
 
 const invitePendingByUsername = `-- name: InvitePendingByUsername :one
-SELECT id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at FROM invites
-WHERE username = ?1 AND user_id IS NULL AND expires_at > ?2
+SELECT
+  id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at
+FROM
+  invites
+WHERE
+  username = ?1
+  AND user_id IS NULL
+  AND expires_at > ?2
 `
 
 type InvitePendingByUsernameParams struct {
@@ -1166,8 +1522,12 @@ func (q *Queries) InvitePendingByUsername(ctx context.Context, arg InvitePending
 }
 
 const inviteRevokeAny = `-- name: InviteRevokeAny :execrows
-DELETE FROM invites
-WHERE id = ?1 AND user_id IS NULL AND created_by IS NOT NULL
+DELETE FROM
+  invites
+WHERE
+  id = ?1
+  AND user_id IS NULL
+  AND created_by IS NOT NULL
 `
 
 func (q *Queries) InviteRevokeAny(ctx context.Context, id int64) (int64, error) {
@@ -1179,8 +1539,12 @@ func (q *Queries) InviteRevokeAny(ctx context.Context, id int64) (int64, error) 
 }
 
 const inviteRevokeByCreator = `-- name: InviteRevokeByCreator :execrows
-DELETE FROM invites
-WHERE id = ?1 AND user_id IS NULL AND created_by = ?2
+DELETE FROM
+  invites
+WHERE
+  id = ?1
+  AND user_id IS NULL
+  AND created_by = ?2
 `
 
 type InviteRevokeByCreatorParams struct {
@@ -1197,7 +1561,11 @@ func (q *Queries) InviteRevokeByCreator(ctx context.Context, arg InviteRevokeByC
 }
 
 const inviteRevokeForUser = `-- name: InviteRevokeForUser :execrows
-DELETE FROM invites WHERE id = ?1 AND user_id = ?2
+DELETE FROM
+  invites
+WHERE
+  id = ?1
+  AND user_id = ?2
 `
 
 type InviteRevokeForUserParams struct {
@@ -1214,8 +1582,13 @@ func (q *Queries) InviteRevokeForUser(ctx context.Context, arg InviteRevokeForUs
 }
 
 const inviteUse = `-- name: InviteUse :one
-DELETE FROM invites WHERE token = ?1 AND expires_at > ?2
-RETURNING id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at
+DELETE FROM
+  invites
+WHERE
+  token = ?1
+  AND expires_at > ?2
+RETURNING
+  id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at
 `
 
 type InviteUseParams struct {
@@ -1241,10 +1614,17 @@ func (q *Queries) InviteUse(ctx context.Context, arg InviteUseParams) (Invite, e
 }
 
 const invitesPendingAll = `-- name: InvitesPendingAll :many
-SELECT invites.id, invites.token, invites.username, invites.handle, invites.user_id, invites.perm_admin, invites.created_by, invites.created_at, invites.expires_at, users.username AS creator
-FROM invites JOIN users ON users.id = invites.created_by
-WHERE invites.user_id IS NULL AND invites.expires_at > ?1
-ORDER BY invites.id DESC
+SELECT
+  invites.id, invites.token, invites.username, invites.handle, invites.user_id, invites.perm_admin, invites.created_by, invites.created_at, invites.expires_at,
+  users.username AS creator
+FROM
+  invites
+  JOIN users ON users.id = invites.created_by
+WHERE
+  invites.user_id IS NULL
+  AND invites.expires_at > ?1
+ORDER BY
+  invites.id DESC
 `
 
 type InvitesPendingAllRow struct {
@@ -1287,9 +1667,16 @@ func (q *Queries) InvitesPendingAll(ctx context.Context, now int64) ([]InvitesPe
 }
 
 const invitesPendingByCreator = `-- name: InvitesPendingByCreator :many
-SELECT id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at FROM invites
-WHERE user_id IS NULL AND created_by = ?1 AND expires_at > ?2
-ORDER BY id DESC
+SELECT
+  id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at
+FROM
+  invites
+WHERE
+  user_id IS NULL
+  AND created_by = ?1
+  AND expires_at > ?2
+ORDER BY
+  id DESC
 `
 
 type InvitesPendingByCreatorParams struct {
@@ -1331,8 +1718,15 @@ func (q *Queries) InvitesPendingByCreator(ctx context.Context, arg InvitesPendin
 }
 
 const invitesPendingForUser = `-- name: InvitesPendingForUser :many
-SELECT id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at FROM invites WHERE user_id = ?1 AND expires_at > ?2
-ORDER BY id DESC
+SELECT
+  id, token, username, handle, user_id, perm_admin, created_by, created_at, expires_at
+FROM
+  invites
+WHERE
+  user_id = ?1
+  AND expires_at > ?2
+ORDER BY
+  id DESC
 `
 
 type InvitesPendingForUserParams struct {
@@ -1374,7 +1768,10 @@ func (q *Queries) InvitesPendingForUser(ctx context.Context, arg InvitesPendingF
 }
 
 const lastMessageID = `-- name: LastMessageID :one
-SELECT CAST(coalesce(max(id), 0) AS INTEGER) FROM messages
+SELECT
+  CAST(coalesce(max(id), 0) AS INTEGER)
+FROM
+  messages
 `
 
 func (q *Queries) LastMessageID(ctx context.Context) (int64, error) {
@@ -1385,9 +1782,20 @@ func (q *Queries) LastMessageID(ctx context.Context) (int64, error) {
 }
 
 const memberAdd = `-- name: MemberAdd :exec
-INSERT INTO members (chat_id, user_id, added_by, created_at)
-SELECT ?1, users.id, ?2, ?3 FROM users WHERE users.id = ?4
-ON CONFLICT (chat_id, user_id) DO NOTHING
+INSERT INTO
+  members (chat_id, user_id, added_by, created_at)
+SELECT
+  ?1,
+  users.id,
+  ?2,
+  ?3
+FROM
+  users
+WHERE
+  users.id = ?4
+ON CONFLICT
+  (chat_id, user_id)
+DO NOTHING
 `
 
 type MemberAddParams struct {
@@ -1408,7 +1816,13 @@ func (q *Queries) MemberAdd(ctx context.Context, arg MemberAddParams) error {
 }
 
 const memberGet = `-- name: MemberGet :one
-SELECT chat_id, user_id, added_by, archived, created_at FROM members WHERE chat_id = ?1 AND user_id = ?2
+SELECT
+  chat_id, user_id, added_by, archived, created_at
+FROM
+  members
+WHERE
+  chat_id = ?1
+  AND user_id = ?2
 `
 
 type MemberGetParams struct {
@@ -1430,7 +1844,14 @@ func (q *Queries) MemberGet(ctx context.Context, arg MemberGetParams) (Member, e
 }
 
 const memberIDs = `-- name: MemberIDs :many
-SELECT user_id FROM members WHERE chat_id = ? ORDER BY user_id
+SELECT
+  user_id
+FROM
+  members
+WHERE
+  chat_id = ?
+ORDER BY
+  user_id
 `
 
 func (q *Queries) MemberIDs(ctx context.Context, chatID int64) ([]int64, error) {
@@ -1457,7 +1878,13 @@ func (q *Queries) MemberIDs(ctx context.Context, chatID int64) ([]int64, error) 
 }
 
 const memberRemove = `-- name: MemberRemove :exec
-DELETE FROM members WHERE chat_id = ?1 AND user_id = ?2
+;
+
+DELETE FROM
+  members
+WHERE
+  chat_id = ?1
+  AND user_id = ?2
 `
 
 type MemberRemoveParams struct {
@@ -1471,8 +1898,13 @@ func (q *Queries) MemberRemove(ctx context.Context, arg MemberRemoveParams) erro
 }
 
 const memberSetArchived = `-- name: MemberSetArchived :exec
-UPDATE members SET archived = ?1
-WHERE chat_id = ?2 AND user_id = ?3
+UPDATE
+  members
+SET
+  archived = ?1
+WHERE
+  chat_id = ?2
+  AND user_id = ?3
 `
 
 type MemberSetArchivedParams struct {
@@ -1487,10 +1919,17 @@ func (q *Queries) MemberSetArchived(ctx context.Context, arg MemberSetArchivedPa
 }
 
 const membersOfChat = `-- name: MembersOfChat :many
-SELECT members.user_id, users.username, users.avatar FROM members
-JOIN users ON users.id = members.user_id
-WHERE members.chat_id = ?
-ORDER BY users.username
+SELECT
+  members.user_id,
+  users.username,
+  users.avatar
+FROM
+  members
+  JOIN users ON users.id = members.user_id
+WHERE
+  members.chat_id = ?
+ORDER BY
+  users.username
 `
 
 type MembersOfChatRow struct {
@@ -1523,8 +1962,14 @@ func (q *Queries) MembersOfChat(ctx context.Context, chatID int64) ([]MembersOfC
 }
 
 const membersUnarchiveOthers = `-- name: MembersUnarchiveOthers :exec
-UPDATE members SET archived = FALSE
-WHERE chat_id = ?1 AND user_id != ?2 AND archived
+UPDATE
+  members
+SET
+  archived = FALSE
+WHERE
+  chat_id = ?1
+  AND user_id != ?2
+  AND archived
 `
 
 type MembersUnarchiveOthersParams struct {
@@ -1538,7 +1983,12 @@ func (q *Queries) MembersUnarchiveOthers(ctx context.Context, arg MembersUnarchi
 }
 
 const messageByID = `-- name: MessageByID :one
-SELECT id, chat_id, user_id, body, file_id, created_at, edited_at FROM messages WHERE id = ?
+SELECT
+  id, chat_id, user_id, body, file_id, created_at, edited_at
+FROM
+  messages
+WHERE
+  id = ?
 `
 
 func (q *Queries) MessageByID(ctx context.Context, id int64) (Message, error) {
@@ -1557,7 +2007,12 @@ func (q *Queries) MessageByID(ctx context.Context, id int64) (Message, error) {
 }
 
 const messageCount = `-- name: MessageCount :one
-SELECT count(*) FROM messages WHERE chat_id = ?
+SELECT
+  count(*)
+FROM
+  messages
+WHERE
+  chat_id = ?
 `
 
 func (q *Queries) MessageCount(ctx context.Context, chatID int64) (int64, error) {
@@ -1568,9 +2023,12 @@ func (q *Queries) MessageCount(ctx context.Context, chatID int64) (int64, error)
 }
 
 const messageCreate = `-- name: MessageCreate :one
-INSERT INTO messages (chat_id, user_id, body, file_id, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5)
-RETURNING id, chat_id, user_id, body, file_id, created_at, edited_at
+INSERT INTO
+  messages (chat_id, user_id, body, file_id, created_at)
+VALUES
+  (?1, ?2, ?3, ?4, ?5)
+RETURNING
+  id, chat_id, user_id, body, file_id, created_at, edited_at
 `
 
 type MessageCreateParams struct {
@@ -1603,7 +2061,10 @@ func (q *Queries) MessageCreate(ctx context.Context, arg MessageCreateParams) (M
 }
 
 const messageDelete = `-- name: MessageDelete :exec
-DELETE FROM messages WHERE id = ?
+DELETE FROM
+  messages
+WHERE
+  id = ?
 `
 
 func (q *Queries) MessageDelete(ctx context.Context, id int64) error {
@@ -1612,11 +2073,16 @@ func (q *Queries) MessageDelete(ctx context.Context, id int64) error {
 }
 
 const messageDetail = `-- name: MessageDetail :one
-SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at, chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon, users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar
-FROM messages
-JOIN chats ON chats.id = messages.chat_id
-JOIN users ON users.id = messages.user_id
-WHERE messages.id = ?
+SELECT
+  messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at,
+  chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon,
+  users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar
+FROM
+  messages
+  JOIN chats ON chats.id = messages.chat_id
+  JOIN users ON users.id = messages.user_id
+WHERE
+  messages.id = ?
 `
 
 type MessageDetailRow struct {
@@ -1658,13 +2124,25 @@ func (q *Queries) MessageDetail(ctx context.Context, id int64) (MessageDetailRow
 }
 
 const messageDetailMember = `-- name: MessageDetailMember :one
-SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at, chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon, users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar
-FROM messages
-JOIN chats ON chats.id = messages.chat_id
-JOIN users ON users.id = messages.user_id
-WHERE messages.id = ?1 AND EXISTS (
-  SELECT 1 FROM members WHERE members.chat_id = messages.chat_id
-  AND members.user_id = ?2)
+SELECT
+  messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at,
+  chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon,
+  users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar
+FROM
+  messages
+  JOIN chats ON chats.id = messages.chat_id
+  JOIN users ON users.id = messages.user_id
+WHERE
+  messages.id = ?1
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      members
+    WHERE
+      members.chat_id = messages.chat_id
+      AND members.user_id = ?2
+  )
 `
 
 type MessageDetailMemberParams struct {
@@ -1711,7 +2189,13 @@ func (q *Queries) MessageDetailMember(ctx context.Context, arg MessageDetailMemb
 }
 
 const messageInChat = `-- name: MessageInChat :one
-SELECT id FROM messages WHERE id = ?1 AND chat_id = ?2
+SELECT
+  id
+FROM
+  messages
+WHERE
+  id = ?1
+  AND chat_id = ?2
 `
 
 type MessageInChatParams struct {
@@ -1727,7 +2211,13 @@ func (q *Queries) MessageInChat(ctx context.Context, arg MessageInChatParams) (i
 }
 
 const messageUpdateBody = `-- name: MessageUpdateBody :exec
-UPDATE messages SET body = ?1, edited_at = ?2 WHERE id = ?3
+UPDATE
+  messages
+SET
+  body = ?1,
+  edited_at = ?2
+WHERE
+  id = ?3
 `
 
 type MessageUpdateBodyParams struct {
@@ -1742,16 +2232,24 @@ func (q *Queries) MessageUpdateBody(ctx context.Context, arg MessageUpdateBodyPa
 }
 
 const messagesAfter = `-- name: MessagesAfter :many
-SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at, chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon, users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar,
+SELECT
+  messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at,
+  chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon,
+  users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar,
   CAST(coalesce(files.kind, '') AS TEXT) AS file_kind
-FROM messages
-JOIN chats ON chats.id = messages.chat_id
-JOIN users ON users.id = messages.user_id
-JOIN members ON members.chat_id = messages.chat_id AND members.user_id = ?1
-LEFT JOIN files ON files.id = messages.file_id
-WHERE messages.id > ?2
-ORDER BY messages.id DESC
-LIMIT ?3
+FROM
+  messages
+  JOIN chats ON chats.id = messages.chat_id
+  JOIN users ON users.id = messages.user_id
+  JOIN members ON members.chat_id = messages.chat_id
+  AND members.user_id = ?1
+  LEFT JOIN files ON files.id = messages.file_id
+WHERE
+  messages.id > ?2
+ORDER BY
+  messages.id DESC
+LIMIT
+  ?3
 `
 
 type MessagesAfterParams struct {
@@ -1817,7 +2315,13 @@ func (q *Queries) MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([
 }
 
 const messagesCountFrom = `-- name: MessagesCountFrom :one
-SELECT count(*) FROM messages WHERE chat_id = ?1 AND id >= ?2
+SELECT
+  count(*)
+FROM
+  messages
+WHERE
+  chat_id = ?1
+  AND id >= ?2
 `
 
 type MessagesCountFromParams struct {
@@ -1833,12 +2337,19 @@ func (q *Queries) MessagesCountFrom(ctx context.Context, arg MessagesCountFromPa
 }
 
 const messagesLatest = `-- name: MessagesLatest :many
-SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at, users.username AS author_username,
+SELECT
+  messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at,
+  users.username AS author_username,
   users.avatar AS author_avatar
-FROM messages JOIN users ON users.id = messages.user_id
-WHERE messages.chat_id = ?1
-ORDER BY messages.id DESC
-LIMIT ?2
+FROM
+  messages
+  JOIN users ON users.id = messages.user_id
+WHERE
+  messages.chat_id = ?1
+ORDER BY
+  messages.id DESC
+LIMIT
+  ?2
 `
 
 type MessagesLatestParams struct {
@@ -1886,12 +2397,21 @@ func (q *Queries) MessagesLatest(ctx context.Context, arg MessagesLatestParams) 
 }
 
 const messagesRange = `-- name: MessagesRange :many
-SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at, users.username AS author_username,
+SELECT
+  messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at,
+  users.username AS author_username,
   users.avatar AS author_avatar
-FROM messages JOIN users ON users.id = messages.user_id
-WHERE messages.chat_id = ?1 AND messages.id >= ?2 AND messages.id <= ?3
-ORDER BY messages.id
-LIMIT ?4
+FROM
+  messages
+  JOIN users ON users.id = messages.user_id
+WHERE
+  messages.chat_id = ?1
+  AND messages.id >= ?2
+  AND messages.id <= ?3
+ORDER BY
+  messages.id
+LIMIT
+  ?4
 `
 
 type MessagesRangeParams struct {
@@ -1946,7 +2466,12 @@ func (q *Queries) MessagesRange(ctx context.Context, arg MessagesRangeParams) ([
 }
 
 const previewByMessage = `-- name: PreviewByMessage :one
-SELECT message_id, url, status, title, description, site_name, file_id, created_at FROM previews WHERE message_id = ?
+SELECT
+  message_id, url, status, title, description, site_name, file_id, created_at
+FROM
+  previews
+WHERE
+  message_id = ?
 `
 
 func (q *Queries) PreviewByMessage(ctx context.Context, messageID int64) (Preview, error) {
@@ -1966,12 +2491,25 @@ func (q *Queries) PreviewByMessage(ctx context.Context, messageID int64) (Previe
 }
 
 const previewClaim = `-- name: PreviewClaim :one
-UPDATE previews SET status = 'failed'
-WHERE message_id = (
-  SELECT p.message_id FROM previews p WHERE p.status = 'pending'
-  ORDER BY p.message_id LIMIT 1
-)
-RETURNING message_id, url, status, title, description, site_name, file_id, created_at
+UPDATE
+  previews
+SET
+  status = 'failed'
+WHERE
+  message_id = (
+    SELECT
+      p.message_id
+    FROM
+      previews p
+    WHERE
+      p.status = 'pending'
+    ORDER BY
+      p.message_id
+    LIMIT
+      1
+  )
+RETURNING
+  message_id, url, status, title, description, site_name, file_id, created_at
 `
 
 // A preview is tried once: claiming it marks it failed, and success later
@@ -1993,8 +2531,10 @@ func (q *Queries) PreviewClaim(ctx context.Context) (Preview, error) {
 }
 
 const previewCreate = `-- name: PreviewCreate :exec
-INSERT INTO previews (message_id, url, status, created_at)
-VALUES (?1, ?2, 'pending', ?3)
+INSERT INTO
+  previews (message_id, url, status, created_at)
+VALUES
+  (?1, ?2, 'pending', ?3)
 `
 
 type PreviewCreateParams struct {
@@ -2009,7 +2549,10 @@ func (q *Queries) PreviewCreate(ctx context.Context, arg PreviewCreateParams) er
 }
 
 const previewDelete = `-- name: PreviewDelete :exec
-DELETE FROM previews WHERE message_id = ?
+DELETE FROM
+  previews
+WHERE
+  message_id = ?
 `
 
 func (q *Queries) PreviewDelete(ctx context.Context, messageID int64) error {
@@ -2018,9 +2561,18 @@ func (q *Queries) PreviewDelete(ctx context.Context, messageID int64) error {
 }
 
 const previewSetReady = `-- name: PreviewSetReady :execrows
-UPDATE previews SET status = 'ready', title = ?1, description = ?2,
-  site_name = ?3, file_id = ?4
-WHERE message_id = ?5 AND url = ?6 AND status = 'failed'
+UPDATE
+  previews
+SET
+  status = 'ready',
+  title = ?1,
+  description = ?2,
+  site_name = ?3,
+  file_id = ?4
+WHERE
+  message_id = ?5
+  AND url = ?6
+  AND status = 'failed'
 `
 
 type PreviewSetReadyParams struct {
@@ -2048,11 +2600,15 @@ func (q *Queries) PreviewSetReady(ctx context.Context, arg PreviewSetReadyParams
 }
 
 const previewsForMessages = `-- name: PreviewsForMessages :many
-SELECT previews.message_id, previews.url, previews.status, previews.title, previews.description, previews.site_name, previews.file_id, previews.created_at,
+SELECT
+  previews.message_id, previews.url, previews.status, previews.title, previews.description, previews.site_name, previews.file_id, previews.created_at,
   CAST(coalesce(files.width, 0) AS INTEGER) AS width,
   CAST(coalesce(files.height, 0) AS INTEGER) AS height
-FROM previews LEFT JOIN files ON files.id = previews.file_id
-WHERE previews.status = 'ready'
+FROM
+  previews
+  LEFT JOIN files ON files.id = previews.file_id
+WHERE
+  previews.status = 'ready'
   AND previews.message_id IN (/*SLICE:ids*/?)
 `
 
@@ -2107,7 +2663,12 @@ func (q *Queries) PreviewsForMessages(ctx context.Context, ids []int64) ([]Previ
 }
 
 const pushSubCountByUser = `-- name: PushSubCountByUser :one
-SELECT count(*) FROM push_subscriptions WHERE user_id = ?
+SELECT
+  count(*)
+FROM
+  push_subscriptions
+WHERE
+  user_id = ?
 `
 
 func (q *Queries) PushSubCountByUser(ctx context.Context, userID int64) (int64, error) {
@@ -2118,7 +2679,11 @@ func (q *Queries) PushSubCountByUser(ctx context.Context, userID int64) (int64, 
 }
 
 const pushSubDelete = `-- name: PushSubDelete :execrows
-DELETE FROM push_subscriptions WHERE id = ?1 AND user_id = ?2
+DELETE FROM
+  push_subscriptions
+WHERE
+  id = ?1
+  AND user_id = ?2
 `
 
 type PushSubDeleteParams struct {
@@ -2135,7 +2700,10 @@ func (q *Queries) PushSubDelete(ctx context.Context, arg PushSubDeleteParams) (i
 }
 
 const pushSubDeleteByID = `-- name: PushSubDeleteByID :exec
-DELETE FROM push_subscriptions WHERE id = ?
+DELETE FROM
+  push_subscriptions
+WHERE
+  id = ?
 `
 
 func (q *Queries) PushSubDeleteByID(ctx context.Context, id int64) error {
@@ -2144,9 +2712,25 @@ func (q *Queries) PushSubDeleteByID(ctx context.Context, id int64) error {
 }
 
 const pushSubUpsert = `-- name: PushSubUpsert :exec
-INSERT INTO push_subscriptions (user_id, endpoint, subscription, label, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5)
-ON CONFLICT (endpoint) DO UPDATE SET
+INSERT INTO
+  push_subscriptions (
+    user_id,
+    endpoint,
+    subscription,
+    label,
+    created_at
+  )
+VALUES
+  (
+    ?1,
+    ?2,
+    ?3,
+    ?4,
+    ?5
+  )
+ON CONFLICT
+  (endpoint)
+DO UPDATE SET
   user_id = excluded.user_id,
   subscription = excluded.subscription,
   label = excluded.label
@@ -2172,7 +2756,14 @@ func (q *Queries) PushSubUpsert(ctx context.Context, arg PushSubUpsertParams) er
 }
 
 const pushSubsByUser = `-- name: PushSubsByUser :many
-SELECT id, user_id, endpoint, subscription, label, created_at FROM push_subscriptions WHERE user_id = ? ORDER BY id
+SELECT
+  id, user_id, endpoint, subscription, label, created_at
+FROM
+  push_subscriptions
+WHERE
+  user_id = ?
+ORDER BY
+  id
 `
 
 func (q *Queries) PushSubsByUser(ctx context.Context, userID int64) ([]PushSubscription, error) {
@@ -2206,7 +2797,14 @@ func (q *Queries) PushSubsByUser(ctx context.Context, userID int64) ([]PushSubsc
 }
 
 const pushSubsByUsers = `-- name: PushSubsByUsers :many
-SELECT id, user_id, endpoint, subscription, label, created_at FROM push_subscriptions WHERE user_id IN (/*SLICE:ids*/?) ORDER BY id
+SELECT
+  id, user_id, endpoint, subscription, label, created_at
+FROM
+  push_subscriptions
+WHERE
+  user_id IN (/*SLICE:ids*/?)
+ORDER BY
+  id
 `
 
 func (q *Queries) PushSubsByUsers(ctx context.Context, ids []int64) ([]PushSubscription, error) {
@@ -2250,8 +2848,10 @@ func (q *Queries) PushSubsByUsers(ctx context.Context, ids []int64) ([]PushSubsc
 }
 
 const reactionAdd = `-- name: ReactionAdd :exec
-INSERT INTO reactions (message_id, user_id, emoji, created_at)
-VALUES (?1, ?2, ?3, ?4)
+INSERT INTO
+  reactions (message_id, user_id, emoji, created_at)
+VALUES
+  (?1, ?2, ?3, ?4)
 `
 
 type ReactionAddParams struct {
@@ -2272,8 +2872,12 @@ func (q *Queries) ReactionAdd(ctx context.Context, arg ReactionAddParams) error 
 }
 
 const reactionDelete = `-- name: ReactionDelete :execrows
-DELETE FROM reactions
-WHERE message_id = ?1 AND user_id = ?2 AND emoji = ?3
+DELETE FROM
+  reactions
+WHERE
+  message_id = ?1
+  AND user_id = ?2
+  AND emoji = ?3
 `
 
 type ReactionDeleteParams struct {
@@ -2291,10 +2895,19 @@ func (q *Queries) ReactionDelete(ctx context.Context, arg ReactionDeleteParams) 
 }
 
 const reactionsForMessages = `-- name: ReactionsForMessages :many
-SELECT reactions.message_id, reactions.emoji, reactions.user_id, users.username
-FROM reactions JOIN users ON users.id = reactions.user_id
-WHERE reactions.message_id IN (/*SLICE:ids*/?)
-ORDER BY reactions.created_at, reactions.user_id
+SELECT
+  reactions.message_id,
+  reactions.emoji,
+  reactions.user_id,
+  users.username
+FROM
+  reactions
+  JOIN users ON users.id = reactions.user_id
+WHERE
+  reactions.message_id IN (/*SLICE:ids*/?)
+ORDER BY
+  reactions.created_at,
+  reactions.user_id
 `
 
 type ReactionsForMessagesRow struct {
@@ -2343,7 +2956,11 @@ func (q *Queries) ReactionsForMessages(ctx context.Context, ids []int64) ([]Reac
 }
 
 const snoozeDelete = `-- name: SnoozeDelete :exec
-DELETE FROM snoozes WHERE message_id = ?1 AND user_id = ?2
+DELETE FROM
+  snoozes
+WHERE
+  message_id = ?1
+  AND user_id = ?2
 `
 
 type SnoozeDeleteParams struct {
@@ -2357,8 +2974,12 @@ func (q *Queries) SnoozeDelete(ctx context.Context, arg SnoozeDeleteParams) erro
 }
 
 const snoozeTake = `-- name: SnoozeTake :execrows
-DELETE FROM snoozes
-WHERE message_id = ?1 AND user_id = ?2 AND due_at = ?3
+DELETE FROM
+  snoozes
+WHERE
+  message_id = ?1
+  AND user_id = ?2
+  AND due_at = ?3
 `
 
 type SnoozeTakeParams struct {
@@ -2376,9 +2997,13 @@ func (q *Queries) SnoozeTake(ctx context.Context, arg SnoozeTakeParams) (int64, 
 }
 
 const snoozeUpsert = `-- name: SnoozeUpsert :exec
-INSERT INTO snoozes (message_id, user_id, due_at, created_at)
-VALUES (?1, ?2, ?3, ?4)
-ON CONFLICT (message_id, user_id) DO UPDATE SET
+INSERT INTO
+  snoozes (message_id, user_id, due_at, created_at)
+VALUES
+  (?1, ?2, ?3, ?4)
+ON CONFLICT
+  (message_id, user_id)
+DO UPDATE SET
   due_at = excluded.due_at,
   created_at = excluded.created_at
 `
@@ -2401,9 +3026,18 @@ func (q *Queries) SnoozeUpsert(ctx context.Context, arg SnoozeUpsertParams) erro
 }
 
 const snoozesDue = `-- name: SnoozesDue :many
-SELECT message_id, user_id, due_at, created_at FROM snoozes WHERE due_at <= ?1
-ORDER BY due_at, message_id, user_id
-LIMIT 100
+SELECT
+  message_id, user_id, due_at, created_at
+FROM
+  snoozes
+WHERE
+  due_at <= ?1
+ORDER BY
+  due_at,
+  message_id,
+  user_id
+LIMIT
+  100
 `
 
 func (q *Queries) SnoozesDue(ctx context.Context, now int64) ([]Snooze, error) {
@@ -2435,8 +3069,14 @@ func (q *Queries) SnoozesDue(ctx context.Context, now int64) ([]Snooze, error) {
 }
 
 const snoozesForUserMessages = `-- name: SnoozesForUserMessages :many
-SELECT message_id, due_at FROM snoozes
-WHERE user_id = ?1 AND message_id IN (/*SLICE:ids*/?)
+SELECT
+  message_id,
+  due_at
+FROM
+  snoozes
+WHERE
+  user_id = ?1
+  AND message_id IN (/*SLICE:ids*/?)
 `
 
 type SnoozesForUserMessagesParams struct {
@@ -2484,7 +3124,12 @@ func (q *Queries) SnoozesForUserMessages(ctx context.Context, arg SnoozesForUser
 }
 
 const userByHandle = `-- name: UserByHandle :one
-SELECT id, username, handle, perm_admin, perm_invite, perm_group, invited_by, created_at, avatar FROM users WHERE handle = ?
+SELECT
+  id, username, handle, perm_admin, perm_invite, perm_group, invited_by, created_at, avatar
+FROM
+  users
+WHERE
+  handle = ?
 `
 
 func (q *Queries) UserByHandle(ctx context.Context, handle []byte) (User, error) {
@@ -2505,7 +3150,12 @@ func (q *Queries) UserByHandle(ctx context.Context, handle []byte) (User, error)
 }
 
 const userByID = `-- name: UserByID :one
-SELECT id, username, handle, perm_admin, perm_invite, perm_group, invited_by, created_at, avatar FROM users WHERE id = ?
+SELECT
+  id, username, handle, perm_admin, perm_invite, perm_group, invited_by, created_at, avatar
+FROM
+  users
+WHERE
+  id = ?
 `
 
 func (q *Queries) UserByID(ctx context.Context, id int64) (User, error) {
@@ -2526,9 +3176,14 @@ func (q *Queries) UserByID(ctx context.Context, id int64) (User, error) {
 }
 
 const userBySession = `-- name: UserBySession :one
-SELECT users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar FROM users
-JOIN credentials ON credentials.user_id = users.id
-WHERE users.id = ?1 AND credentials.id = ?2
+SELECT
+  users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar
+FROM
+  users
+  JOIN credentials ON credentials.user_id = users.id
+WHERE
+  users.id = ?1
+  AND credentials.id = ?2
 `
 
 type UserBySessionParams struct {
@@ -2554,7 +3209,12 @@ func (q *Queries) UserBySession(ctx context.Context, arg UserBySessionParams) (U
 }
 
 const userByUsername = `-- name: UserByUsername :one
-SELECT id, username, handle, perm_admin, perm_invite, perm_group, invited_by, created_at, avatar FROM users WHERE username = ?
+SELECT
+  id, username, handle, perm_admin, perm_invite, perm_group, invited_by, created_at, avatar
+FROM
+  users
+WHERE
+  username = ?
 `
 
 func (q *Queries) UserByUsername(ctx context.Context, username string) (User, error) {
@@ -2575,7 +3235,12 @@ func (q *Queries) UserByUsername(ctx context.Context, username string) (User, er
 }
 
 const userCount = `-- name: UserCount :one
-SELECT count(*) FROM users
+;
+
+SELECT
+  count(*)
+FROM
+  users
 `
 
 func (q *Queries) UserCount(ctx context.Context) (int64, error) {
@@ -2586,9 +3251,24 @@ func (q *Queries) UserCount(ctx context.Context) (int64, error) {
 }
 
 const userCreate = `-- name: UserCreate :one
-INSERT INTO users (username, handle, perm_admin, invited_by, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5)
-RETURNING id, username, handle, perm_admin, perm_invite, perm_group, invited_by, created_at, avatar
+INSERT INTO
+  users (
+    username,
+    handle,
+    perm_admin,
+    invited_by,
+    created_at
+  )
+VALUES
+  (
+    ?1,
+    ?2,
+    ?3,
+    ?4,
+    ?5
+  )
+RETURNING
+  id, username, handle, perm_admin, perm_invite, perm_group, invited_by, created_at, avatar
 `
 
 type UserCreateParams struct {
@@ -2623,7 +3303,12 @@ func (q *Queries) UserCreate(ctx context.Context, arg UserCreateParams) (User, e
 }
 
 const userSetAvatar = `-- name: UserSetAvatar :exec
-UPDATE users SET avatar = ?1 WHERE id = ?2
+UPDATE
+  users
+SET
+  avatar = ?1
+WHERE
+  id = ?2
 `
 
 type UserSetAvatarParams struct {
@@ -2637,8 +3322,14 @@ func (q *Queries) UserSetAvatar(ctx context.Context, arg UserSetAvatarParams) er
 }
 
 const userSetPerms = `-- name: UserSetPerms :exec
-UPDATE users SET perm_admin = ?1, perm_invite = ?2,
-  perm_group = ?3 WHERE id = ?4
+UPDATE
+  users
+SET
+  perm_admin = ?1,
+  perm_invite = ?2,
+  perm_group = ?3
+WHERE
+  id = ?4
 `
 
 type UserSetPermsParams struct {
@@ -2659,13 +3350,35 @@ func (q *Queries) UserSetPerms(ctx context.Context, arg UserSetPermsParams) erro
 }
 
 const userStatsAdd = `-- name: UserStatsAdd :exec
-INSERT INTO user_stats (
-  user_id, messages_sent, images_uploaded, videos_uploaded, files_uploaded,
-  bytes_uploaded, bytes_downloaded, pushes_sent, pushes_opened, invites_sent
-) VALUES (
-  ?1, ?2, ?3, ?4, ?5,
-  ?6, ?7, ?8, ?9, ?10
-) ON CONFLICT (user_id) DO UPDATE SET
+INSERT INTO
+  user_stats (
+    user_id,
+    messages_sent,
+    images_uploaded,
+    videos_uploaded,
+    files_uploaded,
+    bytes_uploaded,
+    bytes_downloaded,
+    pushes_sent,
+    pushes_opened,
+    invites_sent
+  )
+VALUES
+  (
+    ?1,
+    ?2,
+    ?3,
+    ?4,
+    ?5,
+    ?6,
+    ?7,
+    ?8,
+    ?9,
+    ?10
+  )
+ON CONFLICT
+  (user_id)
+DO UPDATE SET
   messages_sent = messages_sent + excluded.messages_sent,
   images_uploaded = images_uploaded + excluded.images_uploaded,
   videos_uploaded = videos_uploaded + excluded.videos_uploaded,
@@ -2707,7 +3420,12 @@ func (q *Queries) UserStatsAdd(ctx context.Context, arg UserStatsAddParams) erro
 }
 
 const userStatsGet = `-- name: UserStatsGet :one
-SELECT user_id, messages_sent, images_uploaded, videos_uploaded, files_uploaded, bytes_uploaded, bytes_downloaded, pushes_sent, pushes_opened, invites_sent FROM user_stats WHERE user_id = ?
+SELECT
+  user_id, messages_sent, images_uploaded, videos_uploaded, files_uploaded, bytes_uploaded, bytes_downloaded, pushes_sent, pushes_opened, invites_sent
+FROM
+  user_stats
+WHERE
+  user_id = ?
 `
 
 func (q *Queries) UserStatsGet(ctx context.Context, userID int64) (UserStat, error) {
@@ -2729,15 +3447,30 @@ func (q *Queries) UserStatsGet(ctx context.Context, userID int64) (UserStat, err
 }
 
 const usersAll = `-- name: UsersAll :many
-SELECT users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar, CAST(coalesce(inviter.username, '') AS TEXT) AS inviter,
-  (SELECT count(*) FROM credentials WHERE credentials.user_id = users.id) AS passkeys,
+SELECT
+  users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar,
+  CAST(coalesce(inviter.username, '') AS TEXT) AS inviter,
+  (
+    SELECT
+      count(*)
+    FROM
+      credentials
+    WHERE
+      credentials.user_id = users.id
+  ) AS passkeys,
   CAST(coalesce(user_stats.messages_sent, 0) AS INTEGER) AS messages_sent,
-  CAST(coalesce(user_stats.bytes_uploaded, 0) AS INTEGER) AS bytes_uploaded,
-  CAST(coalesce(user_stats.bytes_downloaded, 0) AS INTEGER) AS bytes_downloaded
-FROM users
-LEFT JOIN users AS inviter ON inviter.id = users.invited_by
-LEFT JOIN user_stats ON user_stats.user_id = users.id
-ORDER BY users.username
+  CAST(
+    coalesce(user_stats.bytes_uploaded, 0) AS INTEGER
+  ) AS bytes_uploaded,
+  CAST(
+    coalesce(user_stats.bytes_downloaded, 0) AS INTEGER
+  ) AS bytes_downloaded
+FROM
+  users
+  LEFT JOIN users AS inviter ON inviter.id = users.invited_by
+  LEFT JOIN user_stats ON user_stats.user_id = users.id
+ORDER BY
+  users.username
 `
 
 type UsersAllRow struct {
@@ -2788,9 +3521,23 @@ func (q *Queries) UsersAll(ctx context.Context) ([]UsersAllRow, error) {
 }
 
 const usersNotInChat = `-- name: UsersNotInChat :many
-SELECT id, username, avatar FROM users
-WHERE id NOT IN (SELECT user_id FROM members WHERE chat_id = ?)
-ORDER BY username
+SELECT
+  id,
+  username,
+  avatar
+FROM
+  users
+WHERE
+  id NOT IN (
+    SELECT
+      user_id
+    FROM
+      members
+    WHERE
+      chat_id = ?
+  )
+ORDER BY
+  username
 `
 
 type UsersNotInChatRow struct {
@@ -2823,8 +3570,16 @@ func (q *Queries) UsersNotInChat(ctx context.Context, chatID int64) ([]UsersNotI
 }
 
 const usersOthers = `-- name: UsersOthers :many
-SELECT id, username, avatar FROM users
-WHERE id != ? ORDER BY username
+SELECT
+  id,
+  username,
+  avatar
+FROM
+  users
+WHERE
+  id != ?
+ORDER BY
+  username
 `
 
 type UsersOthersRow struct {
@@ -2857,15 +3612,25 @@ func (q *Queries) UsersOthers(ctx context.Context, id int64) ([]UsersOthersRow, 
 }
 
 const watchMessages = `-- name: WatchMessages :many
-SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at, users.username AS author,
+SELECT
+  messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at,
+  users.username AS author,
   CAST(coalesce(files.status, '') AS TEXT) AS file_status,
   CAST(coalesce(files.duration, 0) AS INTEGER) AS file_duration
-FROM messages JOIN users ON users.id = messages.user_id
-LEFT JOIN files ON files.id = messages.file_id
-WHERE messages.chat_id = ?1
-  AND (messages.file_id IS NULL OR files.kind = 'audio')
-ORDER BY messages.id DESC
-LIMIT ?2
+FROM
+  messages
+  JOIN users ON users.id = messages.user_id
+  LEFT JOIN files ON files.id = messages.file_id
+WHERE
+  messages.chat_id = ?1
+  AND (
+    messages.file_id IS NULL
+    OR files.kind = 'audio'
+  )
+ORDER BY
+  messages.id DESC
+LIMIT
+  ?2
 `
 
 type WatchMessagesParams struct {

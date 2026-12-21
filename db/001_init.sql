@@ -1,7 +1,4 @@
-CREATE TABLE config (
-  key TEXT PRIMARY KEY,
-  value BLOB NOT NULL
-);
+CREATE TABLE config (key TEXT PRIMARY KEY, value BLOB NOT NULL);
 
 CREATE TABLE users (
   id INTEGER PRIMARY KEY,
@@ -38,7 +35,9 @@ CREATE TABLE invites (
   expires_at INTEGER NOT NULL
 );
 
-CREATE UNIQUE INDEX invites_new_username ON invites (username) WHERE user_id IS NULL;
+CREATE UNIQUE INDEX invites_new_username ON invites (username)
+WHERE
+  user_id IS NULL;
 
 CREATE TABLE chats (
   id INTEGER PRIMARY KEY,

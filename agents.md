@@ -82,6 +82,8 @@ migrations; `assets/` CSS/JS/SW/icons; `.hooks/` pre-commit + pre-push.
 `go build ./...`, `go test ./...`, `./.hooks/pre-push` (tidy, generate, modernize, gofmt, clean tree,
 build, test - must pass; `gofmt -l .` must be empty), `S3_ENDPOINT=fake DEV=1 go run .` for a
 local run. First start with an empty DB prints `Bootstrap admin: <url>`.
+Format SQL files with `dprint fmt -c ~/.dprint.json db/*.sql` before committing; dprint is not
+in pre-push or CI yet.
 
 ## Configuration
 
