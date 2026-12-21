@@ -218,7 +218,7 @@ func (a *app) watchChatView(w http.ResponseWriter, r *http.Request) error {
 		wm := watchMessage{ID: m.ID, From: r.Author, Mine: m.UserID == v.User.ID,
 			At: m.CreatedAt, Text: m.Body}
 		if m.FileID != nil {
-			switch r.FileStatus {
+			switch fileStatus(r.FileStatus) {
 			case statusReady:
 				wm.Voice, wm.Duration = filePath(*m.FileID, "c"), r.FileDuration
 			case statusFailed:

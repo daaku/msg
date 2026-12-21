@@ -294,7 +294,7 @@ func newEventMessage(row MessagesAfterRow, viewerID int64) eventMessage {
 		e.Sender.Image = avatarPath(author.ID, author.Avatar)
 	}
 	if m.FileID != nil {
-		switch row.FileKind {
+		switch fileKind(row.FileKind) {
 		case kindImage, kindVideo, kindAudio:
 			e.Attachment = row.FileKind
 		default:
@@ -564,7 +564,7 @@ func (a *app) chatShell(w http.ResponseWriter, r *http.Request, user *User, acti
 // chatSnippet describes a chat's newest message in the chat list.
 func chatSnippet(c ChatsForUserRow) string {
 	if c.LastFileKind != "" {
-		return fileSnippet(c.LastFileKind, c.LastFileName)
+		return fileSnippet(fileKind(c.LastFileKind), c.LastFileName)
 	}
 	return snippet(c.LastBody)
 }

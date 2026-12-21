@@ -14,3 +14,13 @@ sql:
           is_dm: IsDM
           dm_key: DMKey
           url: URL
+        overrides:
+          - column: files.kind
+            go_type:
+              type: fileKind
+          - column: files.status
+            go_type:
+              type: fileStatus
+          - column: previews.status
+            go_type:
+              type: previewStatus

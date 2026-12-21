@@ -53,9 +53,9 @@ const (
 // previews.status. Distinct types keep a kind from being compared with a
 // status, or a file's status with a preview's.
 type (
-	fileKind      = string
-	fileStatus    = string
-	previewStatus = string
+	fileKind      string
+	fileStatus    string
+	previewStatus string
 )
 
 const (

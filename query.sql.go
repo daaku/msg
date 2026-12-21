@@ -622,8 +622,8 @@ WHERE id = ?3 AND status = 'uploading'
 `
 
 type FileCompleteUploadParams struct {
-	Kind   string
-	Status string
+	Kind   fileKind
+	Status fileStatus
 	ID     int64
 }
 
@@ -644,8 +644,8 @@ RETURNING id, chat_id, user_id, kind, status, name, s3_prefix, upload_id, size, 
 type FileCreateParams struct {
 	ChatID    int64
 	UserID    int64
-	Kind      string
-	Status    string
+	Kind      fileKind
+	Status    fileStatus
 	Name      string
 	S3Prefix  string
 	UploadID  string
@@ -804,7 +804,7 @@ UPDATE files SET status = ?1 WHERE id = ?2 AND status = 'processing'
 `
 
 type FileSetStatusParams struct {
-	Status string
+	Status fileStatus
 	ID     int64
 }
 

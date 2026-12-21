@@ -53,8 +53,8 @@ type File struct {
 	ID         int64
 	ChatID     int64
 	UserID     int64
-	Kind       string
-	Status     string
+	Kind       fileKind
+	Status     fileStatus
 	Name       string
 	S3Prefix   string
 	UploadID   string
@@ -103,7 +103,7 @@ type Message struct {
 type Preview struct {
 	MessageID   int64
 	URL         string
-	Status      string
+	Status      previewStatus
 	Title       string
 	Description string
 	SiteName    string
