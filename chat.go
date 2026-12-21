@@ -1425,7 +1425,8 @@ func canDelete(v chatView, m Message) bool {
 // messageMenu builds a message's menu button. The menu itself is one sheet
 // for the whole page, filled by main.js from menuTemplate: the button names
 // the actions the viewer may use (data-can) and their reminder (data-due).
-// It renders nothing when there are none.
+// It renders nothing when there are none. Its icon is drawn by main.css, so
+// that it is not repeated in every message.
 func (a *app) messageMenu(v chatView, m Message) g.Node {
 	var can []string
 	if v.Member {
@@ -1444,7 +1445,7 @@ func (a *app) messageMenu(v chatView, m Message) g.Node {
 	return h.Button(h.ID(fmt.Sprintf("m%d-more", m.ID)), h.Class("msg-more"), h.Type("button"),
 		g.Attr("popovertarget", "menu"), h.Data("menu", strconv.FormatInt(m.ID, 10)),
 		h.Data("can", strings.Join(can, " ")), g.If(snoozed, h.Data("due", due)),
-		h.Aria("label", "Message actions"), icon("dots"))
+		h.Aria("label", "Message actions"))
 }
 
 // menuTemplate holds the entries of the message menu the viewer may ever
