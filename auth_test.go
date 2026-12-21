@@ -696,6 +696,8 @@ func TestSettingsLinks(t *testing.T) {
 	ensure.StringContains(t, page, fmt.Sprintf(`id="link-%d"`, link.ID))
 	ensure.StringContains(t, page, `value="http://localhost:8080/invite/`+link.Token+`"`)
 	ensure.StringContains(t, page, "data-copy")
+	ensure.StringContains(t, page, fmt.Sprintf(`id="link-%d-qr"`, link.ID))
+	ensure.StringContains(t, page, `class="qr"`)
 	ensure.StringContains(t, page, `action="/settings/link/revoke"`)
 	ensure.StringDoesNotContain(t, ta.get(pSettings, ta.as(carol)).Body.String(), link.Token)
 

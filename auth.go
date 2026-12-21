@@ -633,15 +633,20 @@ func passkeyList(creds []Credential, current int64, deleteAction string, canDele
 	}))
 }
 
+// inviteURL is the full sign up or add passkey URL of an invite.
+func (a *app) inviteURL(inv Invite) string {
+	return a.cfg.PublicURL + invitePath(inv.Token)
+}
+
 // copyField is a read only field holding the full URL of an invite, selected
 // as a whole when focused.
 func (a *app) copyField(id string, inv Invite) g.Node {
 	return h.Input(h.ID(id), h.Type("text"), h.ReadOnly(), h.Data("copy", ""),
-		h.Value(a.cfg.PublicURL+invitePath(inv.Token)), h.Aria("label", "Link"))
+		h.Value(a.inviteURL(inv)), h.Aria("label", "Link"))
 }
 
-// linkList renders pending add passkey links, each with a copyable URL, its
-// expiry, and a revoke button posting to revokeAction.
+// linkList renders pending add passkey links, each with a copyable URL, a
+// QR code for it, its expiry, and a revoke button posting to revokeAction.
 func (a *app) linkList(links []Invite, revokeAction string) g.Node {
 	if len(links) == 0 {
 		return h.P(h.Class("muted"), g.Text("No pending links."))
@@ -650,6 +655,7 @@ func (a *app) linkList(links []Invite, revokeAction string) g.Node {
 		id := fmt.Sprintf("link-%d", inv.ID)
 		return h.Li(h.ID(id), h.Class("stack-tight"),
 			a.copyField(id+"-url", inv),
+			h.Div(h.ID(id+"-qr"), qrSVG(a.inviteURL(inv))),
 			h.Div(h.Class("row"),
 				dateCell("Expires", inv.ExpiresAt),
 				h.Form(h.Method("post"), h.Action(revokeAction),
@@ -838,8 +844,8 @@ func (a *app) settingsDevices(r *http.Request, u *User) (g.Node, error) {
 	}
 	return h.Section(h.ID("devices"), h.Class("stack"),
 		h.H2(g.Text("Add a passkey on another device")),
-		h.P(h.Class("muted"), g.Text("Create a link, open it on the other device and "+
-			"add a passkey there. A link works once, for 24 hours.")),
+		h.P(h.Class("muted"), g.Text("Create a link, then open it or scan its QR code "+
+			"on the other device to add a passkey there. A link works once, for 24 hours.")),
 		h.Form(h.Method("post"), h.Action(pSettingsLink),
 			h.Button(h.Class("btn secondary"), icon("plus"), h.Span(g.Text("Create link")))),
 		a.linkList(links, pSettingsLinkRevoke),
