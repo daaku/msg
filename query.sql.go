@@ -1407,33 +1407,6 @@ func (q *Queries) MemberAdd(ctx context.Context, arg MemberAddParams) error {
 	return err
 }
 
-const memberChatIDs = `-- name: MemberChatIDs :many
-SELECT chat_id FROM members WHERE user_id = ? ORDER BY chat_id
-`
-
-func (q *Queries) MemberChatIDs(ctx context.Context, userID int64) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, memberChatIDs, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var chat_id int64
-		if err := rows.Scan(&chat_id); err != nil {
-			return nil, err
-		}
-		items = append(items, chat_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const memberGet = `-- name: MemberGet :one
 SELECT chat_id, user_id, added_by, archived, created_at FROM members WHERE chat_id = ?1 AND user_id = ?2
 `
@@ -1773,15 +1746,16 @@ SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.
 FROM messages
 JOIN chats ON chats.id = messages.chat_id
 JOIN users ON users.id = messages.user_id
-WHERE messages.id > ?1 AND messages.chat_id IN (/*SLICE:chat_ids*/?)
+JOIN members ON members.chat_id = messages.chat_id AND members.user_id = ?1
+WHERE messages.id > ?2
 ORDER BY messages.id DESC
 LIMIT ?3
 `
 
 type MessagesAfterParams struct {
-	After   int64
-	ChatIds []int64
-	Limit   int64
+	UserID int64
+	After  int64
+	Limit  int64
 }
 
 type MessagesAfterRow struct {
@@ -1791,19 +1765,7 @@ type MessagesAfterRow struct {
 }
 
 func (q *Queries) MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([]MessagesAfterRow, error) {
-	query := messagesAfter
-	var queryParams []interface{}
-	queryParams = append(queryParams, arg.After)
-	if len(arg.ChatIds) > 0 {
-		for _, v := range arg.ChatIds {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:chat_ids*/?", strings.Repeat(",?", len(arg.ChatIds))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:chat_ids*/?", "NULL", 1)
-	}
-	queryParams = append(queryParams, arg.Limit)
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	rows, err := q.db.QueryContext(ctx, messagesAfter, arg.UserID, arg.After, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

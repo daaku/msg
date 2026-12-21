@@ -323,14 +323,7 @@ func newEventMessage(m fullMessage, viewerID int64) eventMessage {
 // them, oldest first, in the chats the user is a member of, loaded with
 // their chat, author and file.
 func (a *app) messagesAfter(ctx context.Context, userID, id int64, limit int) ([]fullMessage, error) {
-	chats, err := a.q.MemberChatIDs(ctx, userID)
-	if err != nil {
-		return nil, serr.Wrap(err)
-	}
-	if len(chats) == 0 {
-		return nil, nil
-	}
-	rows, err := a.q.MessagesAfter(ctx, MessagesAfterParams{After: id, ChatIds: chats, Limit: int64(limit)})
+	rows, err := a.q.MessagesAfter(ctx, MessagesAfterParams{UserID: userID, After: id, Limit: int64(limit)})
 	if err != nil {
 		return nil, serr.Wrap(err)
 	}

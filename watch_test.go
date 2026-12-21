@@ -87,11 +87,11 @@ func TestWatchChatView(t *testing.T) {
 	ta.mediaMessage(bob, chat, kindImage)
 	ta.upload(bob, chat, "doc.bin", []byte("x"))
 	voice := ta.mediaMessage(alice, chat, kindAudio)
-	_, err := ta.app.db.DB().ExecContext(t.Context(),
+	_, err := ta.app.db.ExecContext(t.Context(),
 		"UPDATE files SET duration = 7 WHERE id = ?", *voice.FileID)
 	ensure.Nil(t, err)
 	pending := ta.mediaMessage(bob, chat, kindAudio)
-	_, err = ta.app.db.DB().ExecContext(t.Context(),
+	_, err = ta.app.db.ExecContext(t.Context(),
 		"UPDATE files SET status = 'pending' WHERE id = ?", *pending.FileID)
 	ensure.Nil(t, err)
 

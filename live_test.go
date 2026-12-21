@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/skudra-go/ant"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -80,6 +79,15 @@ func TestHubConcurrent(t *testing.T) {
 
 // server serves the app over real HTTP. It is closed after the streams
 // opened on it, which register their own cleanup later and so run first.
+// mustMessageID returns the message carrying file id, via raw SQL.
+func mustMessageID(t *testing.T, ta *testApp, fileID int64) int64 {
+	t.Helper()
+	var id int64
+	ensure.Nil(t, ta.app.db.QueryRowContext(t.Context(),
+		"SELECT id FROM messages WHERE file_id = ?", fileID).Scan(&id))
+	return id
+}
+
 func (ta *testApp) server() *httptest.Server {
 	srv := httptest.NewServer(ta.h)
 	ta.t.Cleanup(srv.Close)
@@ -282,7 +290,7 @@ func TestEventsMessages(t *testing.T) {
 	old := ta.newMessage(group, alice, "before the stream")
 	ensure.DeepEqual(t, ta.post(pSettingsAvatar, url.Values{"image": {jpegDataURL(t, 64, 64)}}, ta.as(alice)).Code,
 		http.StatusSeeOther)
-	aliceRow, err := ta.app.db.Users.Find(t.Context(), alice.ID)
+	aliceRow, err := ta.app.q.UserByID(t.Context(), alice.ID)
 	ensure.Nil(t, err)
 	srv := ta.server()
 
@@ -334,9 +342,9 @@ func TestEventsMessages(t *testing.T) {
 		ta.uploadParts(out.URLs, data)
 		w = ta.apiPost(pUploadComplete, uploadFileIn{File: out.File}, ta.as(alice))
 		ensure.DeepEqual(t, w.Code, http.StatusOK, w.Body.String())
-		msg, err := ta.app.db.Messages.Where(ant.Eq(&Messages.FileID, &out.File)).Single(t.Context())
+		msg, err := ta.app.q.MessageByID(t.Context(), mustMessageID(t, ta, out.File))
 		ensure.Nil(t, err)
-		return *msg
+		return msg
 	}
 	pic := upload("p.png", tinyPNG(t), false)
 	m = bobMsgs.message()

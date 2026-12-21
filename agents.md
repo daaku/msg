@@ -53,7 +53,7 @@ and manage every group, but a DM is visible only to its two participants.
 
 HTTP `net/http` ServeMux + method patterns, `lands`. HTML
 `maragu.dev/gomponents` (`g`/`h`). DB `modernc.org/sqlite` +
-`github.com/daaku/sqlmig` + `github.com/skudra-go/ant`. Errors
+`github.com/daaku/sqlmig` migrations + `sqlc-dev/sqlc` queries.
 `github.com/daaku/serr`, cookies `github.com/daaku/sookie`, passkeys
 `github.com/go-webauthn/webauthn`, push `github.com/daaku/webpush`,
 assets `embed` + `github.com/daaku/hashfs`, morphing vendored
@@ -65,7 +65,8 @@ single package, no email, no mocks, sessions bound to a passkey, CSP.
 
 ## File layout
 
-`main.go` config/app/routing/middleware/`run()`/ant models; `ui.go`
+`main.go` config/app/routing/middleware/`run()`; generated `sqlc_db.go`,
+`sqlc_models.go`, `query.sql.go` from `db/query.sql`; `ui.go`
 shell/components/icons/formatting; `auth.go` sessions/passkeys/invites/
 bootstrap/settings/admin; `chat.go` groups/DMs/members/archive/messages/
 edit-delete/reactions/SSE hub/events; `s3.go` SigV4 client + built-in
@@ -133,21 +134,21 @@ generated on first start and stored in `config`.
 ### Database
 
 - Timestamps are `INTEGER` unix seconds, always passed from Go via
-  `a.now()`; never SQL time functions or column defaults. Tests replace
-  `a.now`. Ant fills `CreatedAt` (`ant.UnixTime`) on insert from `a.now`;
-  other times are `int64` from `a.now()`.
-- Queries use ant (`skills/ant/SKILL.md` in the ant module dir). Models,
-  `AppDB`, probes (`Users`, `Chats`, ...) are in `main.go`. Columns are
-  probe field pointers (`&Users.Username`), never strings. A query used in
-  more than one place gets a helper (`a.credentials`, `a.pendingLinks`,
-  `loadMessages`), not a copy.
-- `a.db` is shared, untracked. Write with explicit statements
-  (`Insert`, `Upsert`, `Where(...).Update`, `Where(...).Delete`), not
-  `SaveChanges`. Load relations with `Include`/`IncludeOne`.
-- Model structs must match `db/`. New column = new migration + new field.
-  Never edit a committed migration.
-- Multi-statement writes: `a.db.Tx(ctx, func(tx *AppDB) error {...})`,
-  using `tx` inside. DSN sets `_txlock=immediate`.
+  `a.now()` (`ts()`); never SQL time functions or column defaults. Tests
+  replace `a.now`. `at(i)` converts a column back to a `time.Time`.
+- Queries are SQL in `db/query.sql`; `sqlc generate` (via `go generate
+  ./...`, enforced by pre-push) produces the models and `*Queries`
+  methods. Nullable columns are `*T` (`emit_pointers_for_null_types`).
+  No ORM, no `Include`: a query returns a flat row and callers assemble
+  relations in Go (`loadLatest`, `assembleMessages`). A query used in more
+  than one place gets a helper (`a.credentials`, `a.pendingLinks`), not
+  a copy. Missing rows are `sql.ErrNoRows`; constraint failures are
+  `isUniqueErr`.
+- `a.db` is a shared `*sql.DB`, `a.q` its `*Queries`. Multi-statement
+  writes: `a.tx(ctx, func(q *Queries) error {...})`, using `q` inside.
+  DSN sets `_txlock=immediate`.
+- A schema change is a new `db/NNN_name.sql` migration plus matching
+  queries; never edit a committed migration.
 - Status text: `files.status` uploading/pending/processing/ready/failed;
   `files.kind` image/video/audio/other/preview (`audio` = voice only);
   `previews.status` pending/ready/failed.

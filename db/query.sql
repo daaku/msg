@@ -238,9 +238,6 @@ ORDER BY users.username;
 -- name: MemberIDs :many
 SELECT user_id FROM members WHERE chat_id = ? ORDER BY user_id;
 
--- name: MemberChatIDs :many
-SELECT chat_id FROM members WHERE user_id = ? ORDER BY chat_id;
-
 -- name: UsersNotInChat :many
 SELECT id, username, avatar FROM users
 WHERE id NOT IN (SELECT user_id FROM members WHERE chat_id = ?)
@@ -283,7 +280,8 @@ SELECT sqlc.embed(messages), sqlc.embed(chats), sqlc.embed(users)
 FROM messages
 JOIN chats ON chats.id = messages.chat_id
 JOIN users ON users.id = messages.user_id
-WHERE messages.id > @after AND messages.chat_id IN (sqlc.slice('chat_ids'))
+JOIN members ON members.chat_id = messages.chat_id AND members.user_id = @user_id
+WHERE messages.id > @after
 ORDER BY messages.id DESC
 LIMIT @limit;
 

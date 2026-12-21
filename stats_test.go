@@ -28,7 +28,7 @@ func TestStatsAccumulate(t *testing.T) {
 	ta := newTestApp(t)
 	a := ta.app
 	ctx := t.Context()
-	db := a.db.DB()
+	db := a.db
 	_, err := db.ExecContext(ctx,
 		"INSERT INTO users (id, username, handle, created_at) VALUES (1, 'a', x'01', 1)")
 	ensure.Nil(t, err)
@@ -36,13 +36,13 @@ func TestStatsAccumulate(t *testing.T) {
 		"INSERT INTO chats (id, name, created_by, created_at, last_message_at) VALUES (5, 'g', 1, 1, 1)")
 	ensure.Nil(t, err)
 
-	ensure.Nil(t, a.statUser(ctx, a.db, UserStat{
+	ensure.Nil(t, a.statUser(ctx, a.q, UserStat{
 		UserID: 1, MessagesSent: 1, ImagesUploaded: 2, VideosUploaded: 3, FilesUploaded: 4,
 		BytesUploaded: 5, BytesDownloaded: 6, PushesSent: 7, PushesOpened: 8,
 		InvitesSent: 9,
 	}))
-	ensure.Nil(t, a.db.Tx(ctx, func(tx *AppDB) error {
-		return a.statUser(ctx, tx, UserStat{
+	ensure.Nil(t, a.tx(ctx, func(q *Queries) error {
+		return a.statUser(ctx, q, UserStat{
 			UserID:       1,
 			MessagesSent: 10, ImagesUploaded: 20, VideosUploaded: 30, FilesUploaded: 40,
 			BytesUploaded: 50, BytesDownloaded: 60, PushesSent: 70, PushesOpened: 80,
@@ -58,7 +58,7 @@ func TestStatsAccumulate(t *testing.T) {
 	})
 
 	for range 2 {
-		ensure.Nil(t, a.statChat(ctx, a.db, ChatStat{
+		ensure.Nil(t, a.statChat(ctx, a.q, ChatStat{
 			ChatID: 5, ImagesUploaded: 1, VideosUploaded: 2, FilesUploaded: 3,
 			BytesUploaded: 4, BytesDownloaded: 5,
 		}))
@@ -95,7 +95,7 @@ func statsSnapshot(t *testing.T, ta *testApp) map[string]int64 {
 
 func query(t *testing.T, ta *testApp, q string) *sql.Rows {
 	t.Helper()
-	rows, err := ta.app.db.DB().QueryContext(t.Context(), q)
+	rows, err := ta.app.db.QueryContext(t.Context(), q)
 	ensure.Nil(t, err)
 	return rows
 }

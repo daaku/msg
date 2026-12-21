@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/skudra-go/ant"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -437,7 +437,7 @@ func TestMigrations(t *testing.T) {
 	ensure.Nil(t, err)
 	ensure.True(t, len(files) > 0)
 	var applied int
-	ensure.Nil(t, ta.app.db.DB().QueryRowContext(ctx,
+	ensure.Nil(t, ta.app.db.QueryRowContext(ctx,
 		"SELECT count(*) FROM db_migrations").Scan(&applied))
 	ensure.DeepEqual(t, applied, len(files))
 
@@ -446,51 +446,19 @@ func TestMigrations(t *testing.T) {
 		"chats", "members", "files", "messages", "previews", "reactions",
 		"snoozes", "push_subscriptions", "user_stats", "chat_stats", "avatars", "chat_icons"} {
 		var n int
-		ensure.Nil(t, ta.app.db.DB().QueryRowContext(ctx,
+		ensure.Nil(t, ta.app.db.QueryRowContext(ctx,
 			"SELECT count(*) FROM "+table).Scan(&n), table)
 	}
-	n, err := ta.app.db.Users.Count(ctx)
+	n, err := ta.app.q.UserCount(ctx)
 	ensure.Nil(t, err)
 	ensure.DeepEqual(t, n, int64(0))
 
 	// applying again is a no op
-	ensure.Nil(t, migrations.Migrate(ctx, ta.app.db.DB()))
-	ensure.Nil(t, ta.app.db.DB().QueryRowContext(ctx,
+	ensure.Nil(t, migrations.Migrate(ctx, ta.app.db))
+	ensure.Nil(t, ta.app.db.QueryRowContext(ctx,
 		"SELECT count(*) FROM db_migrations").Scan(&applied))
 	ensure.DeepEqual(t, applied, len(files))
 
-}
-
-// TestModelsMatchSchema reads every table through its model, so a field
-// with no column in db/ fails here rather than in a handler.
-func TestModelsMatchSchema(t *testing.T) {
-	db := newTestApp(t).app.db
-	ctx := t.Context()
-	for name, err := range map[string]error{
-		"config":             readOne(ctx, &db.Config),
-		"users":              readOne(ctx, &db.Users),
-		"credentials":        readOne(ctx, &db.Credentials),
-		"invites":            readOne(ctx, &db.Invites),
-		"chats":              readOne(ctx, &db.Chats),
-		"members":            readOne(ctx, &db.Members),
-		"files":              readOne(ctx, &db.Files),
-		"messages":           readOne(ctx, &db.Messages),
-		"previews":           readOne(ctx, &db.Previews),
-		"reactions":          readOne(ctx, &db.Reactions),
-		"snoozes":            readOne(ctx, &db.Snoozes),
-		"push_subscriptions": readOne(ctx, &db.PushSubscriptions),
-		"user_stats":         readOne(ctx, &db.UserStats),
-		"chat_stats":         readOne(ctx, &db.ChatStats),
-		"avatars":            readOne(ctx, &db.Avatars),
-		"chat_icons":         readOne(ctx, &db.ChatIcons),
-	} {
-		ensure.Nil(t, err, name)
-	}
-}
-
-func readOne[T any](ctx context.Context, t *ant.Table[T]) error {
-	_, err := t.Limit(1).All(ctx)
-	return err
 }
 
 func TestSecret(t *testing.T) {
@@ -510,43 +478,43 @@ func TestTxRollsBack(t *testing.T) {
 	a := ta.app
 	ctx := t.Context()
 	errBoom := errors.New("boom")
-	insert := func(tx *AppDB) {
-		ensure.Nil(t, tx.Config.Insert(ctx, &Config{Key: "k", Value: []byte("v")}))
+	insert := func(q *Queries) {
+		ensure.Nil(t, q.ConfigSetDefault(ctx, ConfigSetDefaultParams{Key: "k", Value: []byte("v")}))
 	}
-	err := a.db.Tx(ctx, func(tx *AppDB) error {
-		insert(tx)
+	err := a.tx(ctx, func(q *Queries) error {
+		insert(q)
 		return errBoom
 	})
 	ensure.True(t, errors.Is(err, errBoom))
-	_, err = a.db.Config.Find(ctx, "k")
-	ensure.True(t, errors.Is(err, ant.ErrNotFound), err)
+	_, err = a.q.ConfigGet(ctx, "k")
+	ensure.True(t, errors.Is(err, sql.ErrNoRows), err)
 
 	func() {
 		defer ensure.PanicDeepEqual(t, "oops")
-		_ = a.db.Tx(ctx, func(tx *AppDB) error {
-			insert(tx)
+		_ = a.tx(ctx, func(q *Queries) error {
+			insert(q)
 			panic("oops")
 		})
 	}()
-	_, err = a.db.Config.Find(ctx, "k")
-	ensure.True(t, errors.Is(err, ant.ErrNotFound), err)
+	_, err = a.q.ConfigGet(ctx, "k")
+	ensure.True(t, errors.Is(err, sql.ErrNoRows), err)
 
-	ensure.Nil(t, a.db.Tx(ctx, func(tx *AppDB) error {
-		insert(tx)
+	ensure.Nil(t, a.tx(ctx, func(q *Queries) error {
+		insert(q)
 		return nil
 	}))
-	v, err := a.db.Config.Find(ctx, "k")
+	v, err := a.q.ConfigGet(ctx, "k")
 	ensure.Nil(t, err)
-	ensure.DeepEqual(t, v.Value, []byte("v"))
+	ensure.DeepEqual(t, v, []byte("v"))
 }
 
 func TestForeignKeysEnforced(t *testing.T) {
 	ta := newTestApp(t)
 	ctx := t.Context()
-	_, err := ta.app.db.DB().ExecContext(ctx,
+	_, err := ta.app.db.ExecContext(ctx,
 		"INSERT INTO users (id, username, handle, created_at) VALUES (1, 'a', x'01', 1)")
 	ensure.Nil(t, err)
-	_, err = ta.app.db.DB().ExecContext(ctx,
+	_, err = ta.app.db.ExecContext(ctx,
 		"INSERT INTO members (chat_id, user_id, added_by, created_at) VALUES (99, 1, 1, 1)")
 	ensure.Err(t, err, regexp.MustCompile("FOREIGN KEY"))
 }
@@ -608,7 +576,7 @@ func (ta *testApp) register(optionsPath, postPath string, auth *virtualwebauthn.
 }
 
 // acceptInvite registers a new passkey through an invite link.
-func (ta *testApp) acceptInvite(inv *Invite) (*httptest.ResponseRecorder, *virtualwebauthn.Authenticator, virtualwebauthn.Credential) {
+func (ta *testApp) acceptInvite(inv Invite) (*httptest.ResponseRecorder, *virtualwebauthn.Authenticator, virtualwebauthn.Credential) {
 	ta.t.Helper()
 	auth := virtualwebauthn.NewAuthenticatorWithOptions(virtualwebauthn.AuthenticatorOptions{
 		UserHandle: inv.Handle,
@@ -621,9 +589,9 @@ func (ta *testApp) acceptInvite(inv *Invite) (*httptest.ResponseRecorder, *virtu
 }
 
 // newInvite stores a new user invite created by nobody.
-func (ta *testApp) newInvite(username string, admin bool) *Invite {
+func (ta *testApp) newInvite(username string, admin bool) Invite {
 	ta.t.Helper()
-	inv, err := ta.app.createInvite(ta.t.Context(), ta.app.db, inviteParams{
+	inv, err := ta.app.createInvite(ta.t.Context(), ta.app.q, inviteParams{
 		Username: username,
 		Admin:    admin,
 		TTL:      time.Hour,
@@ -640,20 +608,16 @@ func (ta *testApp) newUser(username string, perms ...string) *testUser {
 	w, auth, cred := ta.acceptInvite(ta.newInvite(username, false))
 	ensure.DeepEqual(t, w.Code, http.StatusSeeOther, w.Body.String())
 	for _, p := range perms {
-		_, err := ta.app.db.DB().ExecContext(t.Context(),
+		_, err := ta.app.db.ExecContext(t.Context(),
 			"UPDATE users SET perm_"+p+" = TRUE WHERE username = ?", username)
 		ensure.Nil(t, err)
 	}
-	user, err := ta.app.db.Users.
-		Where(ant.Eq(&Users.Username, username)).
-		Single(t.Context())
+	user, err := ta.app.q.UserByUsername(t.Context(), username)
 	ensure.Nil(t, err)
-	row, err := ta.app.db.Credentials.
-		Where(ant.Col(&Credentials.CredentialID).Eq(cred.ID)).
-		Single(t.Context())
+	row, err := ta.app.q.CredentialByCredentialID(t.Context(), cred.ID)
 	ensure.Nil(t, err)
 	return &testUser{
-		User:   *user,
+		User:   user,
 		auth:   auth,
 		cred:   cred,
 		credID: row.ID,

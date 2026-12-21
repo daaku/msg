@@ -133,7 +133,7 @@ func TestVideoConversionH264(t *testing.T) {
 
 	// deleting the message removes all three objects
 	var msgID int64
-	ensure.Nil(t, ta.app.db.DB().QueryRowContext(t.Context(),
+	ensure.Nil(t, ta.app.db.QueryRowContext(t.Context(),
 		"SELECT id FROM messages WHERE file_id = ?", id).Scan(&msgID))
 	ta.post(messagePath(chat.ID, msgID)+"/delete", nil, ta.as(alice))
 	for _, variant := range []string{"original", "converted", "poster"} {
