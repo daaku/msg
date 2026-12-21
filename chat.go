@@ -275,52 +275,33 @@ type eventUser struct {
 	Image string `json:"image,omitempty"`
 }
 
-func newEventMessage(m fullMessage, viewerID int64) eventMessage {
+func newEventMessage(row MessagesAfterRow, viewerID int64) eventMessage {
+	m, chat, author := row.Message, row.Chat, row.User
 	e := eventMessage{
 		ID:   m.ID,
-		Sent: at(m.CreatedAt).UTC(),
+		Sent: at(m.CreatedAt),
 		Text: m.Body,
 		Mine: m.UserID == viewerID,
 		Chat: eventChat{
-			ID: m.Chat.ID, DM: m.Chat.IsDM, Name: m.Chat.Name, URL: chatPath(m.Chat.ID),
+			ID: chat.ID, DM: chat.IsDM, Name: chat.Name, URL: chatPath(chat.ID),
 		},
-		Sender: eventUser{ID: m.Author.ID, Name: m.Author.Username},
+		Sender: eventUser{ID: author.ID, Name: author.Username},
 	}
-	if m.Chat.Icon != "" {
-		e.Chat.Image = chatIconPath(m.Chat)
+	if chat.Icon != "" {
+		e.Chat.Image = chatIconPath(chat)
 	}
-	if m.Author.Avatar != "" {
-		e.Sender.Image = avatarPath(m.Author.ID, m.Author.Avatar)
+	if author.Avatar != "" {
+		e.Sender.Image = avatarPath(author.ID, author.Avatar)
 	}
-	if f := m.File; f != nil {
-		e.Attachment = map[fileKind]string{kindImage: "image", kindVideo: "video", kindAudio: "audio"}[f.Kind]
-		if e.Attachment == "" {
+	if m.FileID != nil {
+		switch row.FileKind {
+		case kindImage, kindVideo, kindAudio:
+			e.Attachment = row.FileKind
+		default:
 			e.Attachment = "file"
 		}
 	}
 	return e
-}
-
-// messagesAfter returns the newest messages after id, at most limit of
-// them, oldest first, in the chats the user is a member of, loaded with
-// their chat, author and file.
-func (a *app) messagesAfter(ctx context.Context, userID, id int64, limit int) ([]fullMessage, error) {
-	rows, err := a.q.MessagesAfter(ctx, MessagesAfterParams{UserID: userID, After: id, Limit: int64(limit)})
-	if err != nil {
-		return nil, serr.Wrap(err)
-	}
-	out := make([]fullMessage, 0, len(rows))
-	for _, r := range rows {
-		f, err := a.attachFile(ctx, a.q, &r.Message)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, fullMessage{
-			Message: r.Message, Chat: r.Chat, Author: r.User, File: f,
-		})
-	}
-	slices.Reverse(out)
-	return out, nil
 }
 
 // events is the Server-Sent Events stream. The optional chat parameter says
@@ -371,22 +352,24 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) error {
 
 	// flush sends the messages after the cursor.
 	flush := func() bool {
-		rows, err := a.messagesAfter(ctx, user.ID, cursor, maxReplay)
+		rows, err := a.q.MessagesAfter(ctx, MessagesAfterParams{
+			UserID: user.ID, After: cursor, Limit: maxReplay,
+		})
 		if err != nil {
 			if ctx.Err() == nil {
 				fmt.Fprintf(os.Stderr, "events %d: %+v\n", user.ID, err)
 			}
 			return false
 		}
-		for _, m := range rows {
-			b, err := json.Marshal(newEventMessage(m, user.ID))
+		for _, row := range slices.Backward(rows) {
+			b, err := json.Marshal(newEventMessage(row, user.ID))
 			if err != nil {
 				return false
 			}
-			if !send(fmt.Sprintf("id: %d\ndata: %s\n\n", m.ID, b)) {
+			if !send(fmt.Sprintf("id: %d\ndata: %s\n\n", row.Message.ID, b)) {
 				return false
 			}
-			cursor = m.ID
+			cursor = row.Message.ID
 		}
 		return true
 	}

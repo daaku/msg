@@ -276,11 +276,13 @@ ORDER BY messages.id
 LIMIT @limit;
 
 -- name: MessagesAfter :many
-SELECT sqlc.embed(messages), sqlc.embed(chats), sqlc.embed(users)
+SELECT sqlc.embed(messages), sqlc.embed(chats), sqlc.embed(users),
+  CAST(coalesce(files.kind, '') AS TEXT) AS file_kind
 FROM messages
 JOIN chats ON chats.id = messages.chat_id
 JOIN users ON users.id = messages.user_id
 JOIN members ON members.chat_id = messages.chat_id AND members.user_id = @user_id
+LEFT JOIN files ON files.id = messages.file_id
 WHERE messages.id > @after
 ORDER BY messages.id DESC
 LIMIT @limit;

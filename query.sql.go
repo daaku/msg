@@ -1742,11 +1742,13 @@ func (q *Queries) MessageUpdateBody(ctx context.Context, arg MessageUpdateBodyPa
 }
 
 const messagesAfter = `-- name: MessagesAfter :many
-SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at, chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon, users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar
+SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at, chats.id, chats.name, chats.is_dm, chats.dm_key, chats.created_by, chats.created_at, chats.last_message_at, chats.icon, users.id, users.username, users.handle, users.perm_admin, users.perm_invite, users.perm_group, users.invited_by, users.created_at, users.avatar,
+  CAST(coalesce(files.kind, '') AS TEXT) AS file_kind
 FROM messages
 JOIN chats ON chats.id = messages.chat_id
 JOIN users ON users.id = messages.user_id
 JOIN members ON members.chat_id = messages.chat_id AND members.user_id = ?1
+LEFT JOIN files ON files.id = messages.file_id
 WHERE messages.id > ?2
 ORDER BY messages.id DESC
 LIMIT ?3
@@ -1759,9 +1761,10 @@ type MessagesAfterParams struct {
 }
 
 type MessagesAfterRow struct {
-	Message Message
-	Chat    Chat
-	User    User
+	Message  Message
+	Chat     Chat
+	User     User
+	FileKind string
 }
 
 func (q *Queries) MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([]MessagesAfterRow, error) {
@@ -1798,6 +1801,7 @@ func (q *Queries) MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([
 			&i.User.InvitedBy,
 			&i.User.CreatedAt,
 			&i.User.Avatar,
+			&i.FileKind,
 		); err != nil {
 			return nil, err
 		}

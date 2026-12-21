@@ -358,12 +358,16 @@ func TestEventsMessages(t *testing.T) {
 	// a reconnect replays what it missed, and only what it may see
 	bobMsgs.cancel()
 	bobMsgs.closed()
-	missed := []Message{ta.newMessage(group, alice, "one"), ta.newMessage(dm, alice, "two")}
+	first := ta.newMessage(group, alice, "one")
+	file := upload("notes.txt", []byte("plain text"), false)
+	lastMissed := ta.newMessage(dm, alice, "two")
 	ta.newMessage(ta.newChat(carol, "Elsewhere", carol), carol, "not for bob")
 	again := ta.stream(srv, bob, "?messages=1", withHeader("Last-Event-ID", idStr(voice.ID)))
-	for _, want := range missed {
-		ensure.DeepEqual(t, again.message().ID, want.ID)
-	}
+	ensure.DeepEqual(t, again.message().ID, first.ID)
+	m = again.message()
+	ensure.DeepEqual(t, m.ID, file.ID)
+	ensure.DeepEqual(t, m.Attachment, "file")
+	ensure.DeepEqual(t, again.message().ID, lastMissed.ID)
 	again.quiet()
 
 	// from the start, at most maxReplay, the newest
