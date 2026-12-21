@@ -21,6 +21,24 @@ import (
 	"github.com/descope/virtualwebauthn"
 )
 
+func TestIsUniqueErr(t *testing.T) {
+	ta := newTestApp(t)
+	u := ta.newUser("alice")
+	q := ta.app.q
+	ctx := t.Context()
+
+	_, err := q.UserCreate(ctx, UserCreateParams{
+		Username: u.Username, Handle: []byte("different"), CreatedAt: testNow.Unix(),
+	})
+	ensure.True(t, isUniqueErr(err), err)
+
+	_, err = q.UserCreate(ctx, UserCreateParams{
+		Username: "bob", Handle: []byte("different"), InvitedBy: new(int64(-1)), CreatedAt: testNow.Unix(),
+	})
+	ensure.NotNil(t, err)
+	ensure.False(t, isUniqueErr(err), err)
+}
+
 func countRows(t *testing.T, ta *testApp, table string) int {
 	t.Helper()
 	var n int

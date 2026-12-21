@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -17,7 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"database/sql"
 	"github.com/LumenResearch/uasurfer"
 	"github.com/daaku/serr"
 	"github.com/daaku/sookie"
@@ -26,6 +26,7 @@ import (
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
 	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const (
@@ -56,10 +57,11 @@ func validUsername(s string) (string, error) {
 	return s, nil
 }
 
-// isUniqueErr reports whether err is an SQLite constraint violation.
+// isUniqueErr reports whether err is an SQLite uniqueness violation.
 func isUniqueErr(err error) bool {
 	se, ok := errors.AsType[*sqlite.Error](err)
-	return ok && se.Code()&0xff == 19 // SQLITE_CONSTRAINT
+	return ok && (se.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE ||
+		se.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY)
 }
 
 func randBytes(n int) []byte {
