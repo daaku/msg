@@ -302,11 +302,13 @@ WHERE messages.id = @id AND EXISTS (
   AND members.user_id = @user_id);
 
 -- name: WatchMessages :many
-SELECT sqlc.embed(messages), users.username AS author
+SELECT sqlc.embed(messages), users.username AS author,
+  CAST(coalesce(files.status, '') AS TEXT) AS file_status,
+  CAST(coalesce(files.duration, 0) AS INTEGER) AS file_duration
 FROM messages JOIN users ON users.id = messages.user_id
+LEFT JOIN files ON files.id = messages.file_id
 WHERE messages.chat_id = @chat_id
-  AND (messages.file_id IS NULL OR messages.file_id IN (
-    SELECT id FROM files WHERE kind = 'audio'))
+  AND (messages.file_id IS NULL OR files.kind = 'audio')
 ORDER BY messages.id DESC
 LIMIT @limit;
 

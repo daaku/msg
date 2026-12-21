@@ -212,38 +212,19 @@ func (a *app) watchChatView(w http.ResponseWriter, r *http.Request) error {
 		return serr.Wrap(err)
 	}
 	slices.Reverse(rows)
-	// Attach the voice files, if any, in one query.
-	var fileIDs []int64
-	for _, r := range rows {
-		if r.Message.FileID != nil {
-			fileIDs = append(fileIDs, *r.Message.FileID)
-		}
-	}
-	files := map[int64]File{}
-	if len(fileIDs) > 0 {
-		fs, err := a.q.FilesByIDs(ctx, fileIDs)
-		if err != nil {
-			return serr.Wrap(err)
-		}
-		for _, f := range fs {
-			files[f.ID] = f
-		}
-	}
 	out := make([]watchMessage, 0, len(rows))
 	for _, r := range rows {
 		m := r.Message
 		wm := watchMessage{ID: m.ID, From: r.Author, Mine: m.UserID == v.User.ID,
 			At: m.CreatedAt, Text: m.Body}
 		if m.FileID != nil {
-			if f, ok := files[*m.FileID]; ok {
-				switch f.Status {
-				case statusReady:
-					wm.Voice, wm.Duration = filePath(f.ID, "c"), f.Duration
-				case statusFailed:
-					wm.Text = "Voice message failed"
-				default:
-					wm.Pending = true
-				}
+			switch r.FileStatus {
+			case statusReady:
+				wm.Voice, wm.Duration = filePath(*m.FileID, "c"), r.FileDuration
+			case statusFailed:
+				wm.Text = "Voice message failed"
+			default:
+				wm.Pending = true
 			}
 		}
 		out = append(out, wm)

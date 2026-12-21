@@ -95,6 +95,11 @@ func TestWatchChatView(t *testing.T) {
 		"UPDATE files SET status = 'pending' WHERE id = ?", *pending.FileID)
 	ensure.Nil(t, err)
 
+	failed := ta.mediaMessage(bob, chat, kindAudio)
+	_, err = ta.app.db.ExecContext(t.Context(),
+		"UPDATE files SET status = 'failed' WHERE id = ?", *failed.FileID)
+	ensure.Nil(t, err)
+
 	w := ta.get(pWatchChat+idStr(chat.ID), ta.as(alice))
 	ensure.DeepEqual(t, w.Code, http.StatusOK)
 	var out struct {
@@ -103,7 +108,7 @@ func TestWatchChatView(t *testing.T) {
 	}
 	ensure.Nil(t, json.Unmarshal(w.Body.Bytes(), &out))
 	ensure.DeepEqual(t, out.Title, "Team")
-	ensure.DeepEqual(t, len(out.Messages), 3) // the picture and the file are left out
+	ensure.DeepEqual(t, len(out.Messages), 4) // the picture and the file are left out
 	ensure.DeepEqual(t, out.Messages[0].Text, "first")
 	ensure.DeepEqual(t, out.Messages[0].From, "bob")
 	ensure.DeepEqual(t, out.Messages[1].Voice, filePath(*voice.FileID, "c"))
@@ -111,4 +116,7 @@ func TestWatchChatView(t *testing.T) {
 	ensure.True(t, out.Messages[1].Mine)
 	ensure.True(t, out.Messages[2].Pending)
 	ensure.DeepEqual(t, out.Messages[2].Voice, "")
+	ensure.DeepEqual(t, out.Messages[3].Text, "Voice message failed")
+	ensure.DeepEqual(t, out.Messages[3].Voice, "")
+	ensure.False(t, out.Messages[3].Pending)
 }

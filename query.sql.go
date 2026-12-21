@@ -2853,11 +2853,13 @@ func (q *Queries) UsersOthers(ctx context.Context, id int64) ([]UsersOthersRow, 
 }
 
 const watchMessages = `-- name: WatchMessages :many
-SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at, users.username AS author
+SELECT messages.id, messages.chat_id, messages.user_id, messages.body, messages.file_id, messages.created_at, messages.edited_at, users.username AS author,
+  CAST(coalesce(files.status, '') AS TEXT) AS file_status,
+  CAST(coalesce(files.duration, 0) AS INTEGER) AS file_duration
 FROM messages JOIN users ON users.id = messages.user_id
+LEFT JOIN files ON files.id = messages.file_id
 WHERE messages.chat_id = ?1
-  AND (messages.file_id IS NULL OR messages.file_id IN (
-    SELECT id FROM files WHERE kind = 'audio'))
+  AND (messages.file_id IS NULL OR files.kind = 'audio')
 ORDER BY messages.id DESC
 LIMIT ?2
 `
@@ -2868,8 +2870,10 @@ type WatchMessagesParams struct {
 }
 
 type WatchMessagesRow struct {
-	Message Message
-	Author  string
+	Message      Message
+	Author       string
+	FileStatus   string
+	FileDuration int64
 }
 
 func (q *Queries) WatchMessages(ctx context.Context, arg WatchMessagesParams) ([]WatchMessagesRow, error) {
@@ -2890,6 +2894,8 @@ func (q *Queries) WatchMessages(ctx context.Context, arg WatchMessagesParams) ([
 			&i.Message.CreatedAt,
 			&i.Message.EditedAt,
 			&i.Author,
+			&i.FileStatus,
+			&i.FileDuration,
 		); err != nil {
 			return nil, err
 		}
