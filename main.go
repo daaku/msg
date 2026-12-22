@@ -87,7 +87,12 @@ const (
 	pWatchPair          = "/watch/pair"
 )
 
-const defaultAddr = "localhost:8080"
+const (
+	defaultAddr = "localhost:8080"
+	// Match partSize so development uploads through fake S3 still work.
+	// Production uploads go directly to S3 and never pass through this limit.
+	maxRequestBody = partSize
+)
 
 //go:embed assets/*
 var assets embed.FS
@@ -655,6 +660,20 @@ func (a *app) renderFlash(w http.ResponseWriter, r *http.Request) g.Node {
 		h.Div(h.Class("alert "+string(kind)), h.Role("status"), g.Text(f.Content)))
 }
 
+// limitRequestBody caps every request body, including streamed bodies whose
+// length is unknown. Requests with a declared oversized body are rejected
+// before their handler runs.
+func limitRequestBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > maxRequestBody {
+			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+		next.ServeHTTP(w, r)
+	})
+}
+
 // security headers
 
 func secureHandler(csp string, next http.Handler) http.HandlerFunc {
@@ -817,7 +836,7 @@ func (a *app) handler() http.Handler {
 		handle("GET "+pLivereload, http.HandlerFunc(livereload.Handler))
 		handle("GET "+pLivereloadJS, a.wrap(accPublic, a.livereloadJS))
 	}
-	return serverTiming(secureHandler(a.cfg.csp(), http.NewCrossOriginProtection().Handler(mux)))
+	return serverTiming(secureHandler(a.cfg.csp(), http.NewCrossOriginProtection().Handler(limitRequestBody(mux))))
 }
 
 func run(ctx context.Context) error {

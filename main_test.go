@@ -206,6 +206,32 @@ func TestHTTPErrAndInternalError(t *testing.T) {
 	ensure.StringContains(t, w.Body.String(), "secret detail")
 }
 
+func TestRequestBodyLimit(t *testing.T) {
+	ta := newTestApp(t)
+	const extra = 100
+
+	t.Run("declared length", func(t *testing.T) {
+		body := strings.NewReader(strings.Repeat("x", maxRequestBody+extra))
+		r := httptest.NewRequest(http.MethodPost, pSignIn, body)
+		w := httptest.NewRecorder()
+		ta.h.ServeHTTP(w, r)
+		ensure.DeepEqual(t, w.Code, http.StatusRequestEntityTooLarge)
+		ensure.DeepEqual(t, body.Len(), maxRequestBody+extra) // rejected before reading
+	})
+
+	t.Run("streamed", func(t *testing.T) {
+		wo := ta.get(pSignInOptions) // public ceremony cookie reaches the form parser
+		body := strings.NewReader(strings.Repeat("x", maxRequestBody+extra))
+		r := httptest.NewRequest(http.MethodPost, pSignIn, body)
+		r.ContentLength = -1
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		ta.do(r, withCookies(wo))
+		// MaxBytesReader reads one byte beyond the cap to detect the overflow.
+		ensure.DeepEqual(t, body.Len(), extra-1)
+	})
+}
+
 func TestCrossSitePostRejected(t *testing.T) {
 	ta := newTestApp(t)
 	w := ta.post(pSignIn, nil, withHeader("Sec-Fetch-Site", "cross-site"))
