@@ -53,7 +53,9 @@ func TestIcon(t *testing.T) {
 
 func TestPageShell(t *testing.T) {
 	ta := newTestApp(t)
-	body := ta.get(pSignIn).Body.String()
+	w := ta.get(pSignIn)
+	ensure.DeepEqual(t, w.Header().Get("Cache-Control"), "no-store")
+	body := w.Body.String()
 	ensure.StringContains(t, body, `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">`)
 	ensure.StringContains(t, body, `href="`+assetPath("main.css")+`"`)
 	ensure.StringContains(t, body, `src="`+assetPath("main.js")+`" defer`)

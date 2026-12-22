@@ -283,6 +283,7 @@ func TestAssetsAndRobots(t *testing.T) {
 	w := ta.get(assetPath("main.css"))
 	ensure.DeepEqual(t, w.Code, http.StatusOK)
 	ensure.StringContains(t, w.Header().Get("Content-Type"), "text/css")
+	ensure.DeepEqual(t, w.Header().Get("Cache-Control"), "public, immutable, max-age=31557600")
 	w = ta.get(pRobotsTxt)
 	ensure.DeepEqual(t, w.Code, http.StatusOK)
 	ensure.StringContains(t, w.Body.String(), "Disallow: /")

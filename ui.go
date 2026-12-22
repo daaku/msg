@@ -15,6 +15,7 @@ import (
 
 // shell renders the document around the given body content.
 func (a *app) shell(w http.ResponseWriter, r *http.Request, title, bodyClass string, body ...g.Node) g.Node {
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	return h.Doctype(
 		h.HTML(h.Lang("en"),
